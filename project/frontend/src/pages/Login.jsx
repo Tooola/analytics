@@ -3,7 +3,7 @@ import { Activity, Lock, LogIn, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { api, setAuthToken } from '../api/client';
 import { useLanguage } from '../i18n/LanguageContext';
 
-export default function Login({ onLogin }) {
+export default function Login({ onLogin, onBackToLanding }) {
   const { t } = useLanguage();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -128,6 +128,18 @@ export default function Login({ onLogin }) {
                 </>
               )}
             </button>
+
+            {onBackToLanding && (
+              <div className="text-center pt-2">
+                <button
+                  type="button"
+                  onClick={onBackToLanding}
+                  className="text-xs text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors font-medium"
+                >
+                  ← Retour au site public
+                </button>
+              </div>
+            )}
           </form>
         </div>
       </div>
