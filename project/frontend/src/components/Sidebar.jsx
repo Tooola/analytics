@@ -82,23 +82,20 @@ export default function Sidebar({
 
   const isSuperadmin = user?.role === 'superadmin';
 
-  // Navigation Items Grouped
+  // Navigation Items
   const navSections = [
     {
       label: t('nav.section_analytics', 'Intelligence & Analyses'),
       items: [
-        { id: 'overview', label: t('nav.overview', 'Vue Globale'), icon: Activity },
         { id: 'quick-test', label: t('nav.quick_test', 'Test Rapide'), icon: Zap, highlight: true },
         { id: 'analytics', label: t('nav.analytics', 'Analyse Avancée'), icon: Layers },
         { id: 'history', label: t('nav.history', 'Historique'), icon: Clock },
       ]
     },
     {
-      label: t('nav.section_management', 'Plateforme & Multi-Tenant'),
+      label: t('nav.section_management', 'Plateforme & Paramètres'),
       items: [
         { id: 'apps', label: t('nav.apps', 'Applications & Clés'), icon: Database },
-        { id: 'organizations', label: t('nav.organizations', 'Organisations (Clients)'), icon: Building2 },
-        { id: 'plans', label: t('nav.plans', 'Plans & Tarification'), icon: CreditCard },
         ...(isSuperadmin ? [{ id: 'users', label: t('nav.users', 'Gestion Admins'), icon: Users }] : []),
       ]
     }
@@ -113,9 +110,9 @@ export default function Sidebar({
       {/* Top Header */}
       <div className="p-4 border-b border-slate-200 dark:border-slate-800/80 flex items-center justify-between">
         <div 
-          onClick={onGoToLanding}
+          onClick={() => setActiveTab('quick-test')}
           className="flex items-center space-x-3 cursor-pointer overflow-hidden group" 
-          title="Aller sur la Landing Page"
+          title="Open Analytics AI Dashboard"
         >
           <div className="h-10 w-10 shrink-0 rounded-2xl bg-gradient-to-tr from-indigo-600 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-indigo-600/30 group-hover:scale-105 transition-transform">
             <Activity className="h-5 w-5" />
@@ -131,7 +128,7 @@ export default function Sidebar({
                 </span>
               </div>
               <span className="text-[10px] uppercase font-mono tracking-wider text-slate-400 dark:text-slate-500 font-bold block">
-                Master Control
+                Dashboard Admin
               </span>
             </div>
           )}

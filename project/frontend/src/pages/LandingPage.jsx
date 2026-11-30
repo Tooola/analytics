@@ -29,7 +29,7 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { api, getApiBase } from '../api/client';
 
-export default function LandingPage({ onGoToDashboard, onGoToQuickTest }) {
+export default function LandingPage({ onGoToLogin, onGoToQuickTest }) {
   const { language, toggleLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
 
@@ -160,12 +160,12 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
               {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-slate-600" />}
             </button>
 
-            {/* Admin Login / Dashboard */}
+            {/* Client Login */}
             <button
-              onClick={onGoToDashboard}
+              onClick={onGoToLogin}
               className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-300 transition-colors"
             >
-              {t('landing.nav_login', 'Espace Admin')}
+              {t('landing.nav_login', 'Se connecter')}
             </button>
 
             {/* Start Free */}
@@ -588,8 +588,8 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
             </div>
           </div>
 
-          {/* Pricing Cards Grid */}
-          <div className="mt-14 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          {/* Pricing Cards Grid (3 Offres Publiques : Gratuit, Starter, Entreprise) */}
+          <div className="mt-14 grid grid-cols-1 md:grid-cols-3 gap-6">
             {/* Free Plan */}
             <div className="rounded-3xl p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between shadow-sm">
               <div>
@@ -725,50 +725,12 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
                 {t('landing.pricing_cta_paid', 'Choisir ce Plan')}
               </button>
             </div>
+          </div>
 
-            {/* VIP Plan */}
-            <div className="rounded-3xl p-6 bg-slate-900 border border-slate-800 text-white flex flex-col justify-between shadow-xl">
-              <div>
-                <span className="text-sm font-bold text-purple-300">VIP Sur-Mesure</span>
-                <p className="text-[11px] text-slate-400 mt-1">Pour les groupes à forts volumes transactionnels</p>
-                <div className="mt-4 flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold text-white font-mono">Sur Devis</span>
-                </div>
-                <span className="text-[11px] text-purple-400 font-medium">
-                  SLA garanti & Déploiement sur-mesure
-                </span>
-
-                <div className="mt-6 space-y-2.5 text-xs text-slate-300 border-t border-slate-800 pt-4">
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-purple-400 shrink-0" />
-                    <span><strong>Requêtes illimitées</strong></span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-purple-400 shrink-0" />
-                    <span>Applications illimitées</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-purple-400 shrink-0" />
-                    <span>Équipe illimitée</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-purple-400 shrink-0" />
-                    <span>Historique illimité</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-purple-400 shrink-0" />
-                    <span>Account Manager dédié 24/7</span>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                onClick={onGoToQuickTest}
-                className="mt-8 w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 font-bold text-xs text-white shadow-lg shadow-purple-600/30 transition-colors"
-              >
-                {t('landing.pricing_cta_vip', "Contacter l'Équipe")}
-              </button>
-            </div>
+          {/* Custom / High Volume Note */}
+          <div className="mt-8 p-4 rounded-2xl bg-slate-100 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-center text-xs text-slate-600 dark:text-slate-400">
+            <span>Besoin de volumes sur-mesure, d'un déploiement dédié ou d'un SLA garanti ? </span>
+            <span className="font-semibold text-slate-900 dark:text-white">Les offres sur-mesure sont configurées à la demande par notre équipe.</span>
           </div>
         </div>
       </section>
@@ -849,10 +811,10 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
                 {t('landing.cta_banner_btn', 'Créer mon Espace Entreprise')}
               </button>
               <button
-                onClick={onGoToDashboard}
+                onClick={onGoToQuickTest}
                 className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700 transition-colors"
               >
-                Accès Master Admin ITTIQ
+                {t('landing.cta_test', 'Tester le Moteur en Direct')}
               </button>
             </div>
           </div>
