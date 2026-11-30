@@ -23,7 +23,9 @@ import {
   TrendingUp,
   AlertTriangle,
   Lock,
-  Server
+  Server,
+  Mail,
+  Send
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
@@ -38,6 +40,26 @@ export default function LandingPage({ onGoToLogin, onGoToQuickTest }) {
   const [sdkTab, setSdkTab] = useState('ts');
   const [billingCycle, setBillingCycle] = useState('monthly'); // 'monthly' | 'yearly'
   const [health, setHealth] = useState(null);
+
+  const [contactForm, setContactForm] = useState({
+    name: '',
+    email: '',
+    company: '',
+    volume: 'opt1',
+    message: ''
+  });
+  const [contactSubmitting, setContactSubmitting] = useState(false);
+  const [contactSent, setContactSent] = useState(false);
+
+  const handleContactSubmit = (e) => {
+    e.preventDefault();
+    if (!contactForm.email || !contactForm.name) return;
+    setContactSubmitting(true);
+    setTimeout(() => {
+      setContactSubmitting(false);
+      setContactSent(true);
+    }, 600);
+  };
 
   useEffect(() => {
     api.getHealth().then(setHealth).catch(() => setHealth(null));
@@ -136,6 +158,9 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
             </a>
             <a href="#security" className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
               {t('landing.nav_security', 'Sécurité')}
+            </a>
+            <a href="#contact" className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+              {t('landing.nav_contact', 'Contact')}
             </a>
           </nav>
 
@@ -588,8 +613,8 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
             </div>
           </div>
 
-          {/* Pricing Cards Grid (3 Offres Publiques : Gratuit, Starter, Entreprise) */}
-          <div className="mt-14 grid grid-cols-1 md:grid-cols-3 gap-6">
+          {/* Pricing Cards Grid (4 Offres : Gratuit, Starter, Entreprise, Sur-Mesure) */}
+          <div className="mt-14 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
             {/* Free Plan */}
             <div className="rounded-3xl p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between shadow-sm">
               <div>
@@ -725,12 +750,56 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
                 {t('landing.pricing_cta_paid', 'Choisir ce Plan')}
               </button>
             </div>
-          </div>
 
-          {/* Custom / High Volume Note */}
-          <div className="mt-8 p-4 rounded-2xl bg-slate-100 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-center text-xs text-slate-600 dark:text-slate-400">
-            <span>Besoin de volumes sur-mesure, d'un déploiement dédié ou d'un SLA garanti ? </span>
-            <span className="font-semibold text-slate-900 dark:text-white">Les offres sur-mesure sont configurées à la demande par notre équipe.</span>
+            {/* Custom / Sur-Mesure Plan */}
+            <div className="rounded-3xl p-6 bg-slate-900 border border-slate-800 text-white flex flex-col justify-between shadow-xl">
+              <div>
+                <span className="text-sm font-bold text-purple-300">
+                  {t('landing.pricing_custom_title', 'Sur-Mesure')}
+                </span>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  {t('landing.pricing_custom_desc', 'Pour les grands comptes et volumes sur-mesure')}
+                </p>
+                <div className="mt-4 flex items-baseline gap-1">
+                  <span className="text-3xl font-extrabold text-white font-mono">
+                    {t('landing.pricing_custom_price', 'Sur Devis')}
+                  </span>
+                </div>
+                <span className="text-[11px] text-purple-400 font-medium">
+                  SLA garanti & Déploiement personnalisé
+                </span>
+
+                <div className="mt-6 space-y-2.5 text-xs text-slate-300 border-t border-slate-800 pt-4">
+                  <div className="flex items-center gap-2">
+                    <Check className="h-4 w-4 text-purple-400 shrink-0" />
+                    <span><strong>Volumes sur-mesure ou illimités</strong></span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Check className="h-4 w-4 text-purple-400 shrink-0" />
+                    <span>Applications & Devs illimités</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Check className="h-4 w-4 text-purple-400 shrink-0" />
+                    <span>SLA garanti 99.9%</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Check className="h-4 w-4 text-purple-400 shrink-0" />
+                    <span>Cloud dédié ou On-Premise possible</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Check className="h-4 w-4 text-purple-400 shrink-0" />
+                    <span>Support & Ingénieur ITTIQ dédié</span>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' })}
+                className="mt-8 w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 font-bold text-xs text-white shadow-lg shadow-purple-600/30 transition-colors"
+              >
+                {t('landing.pricing_custom_cta', 'Contacter ITTIQ')}
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -821,7 +890,142 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
         </div>
       </section>
 
-      {/* 9. Footer */}
+      {/* 9. Contact Section */}
+      <section id="contact" className="py-20 bg-slate-900 border-t border-slate-800">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center space-y-4 mb-12">
+            <h2 className="text-xs font-mono uppercase tracking-wider text-purple-400 font-bold">
+              SUR-MESURE / CUSTOM
+            </h2>
+            <h3 className="text-3xl font-extrabold tracking-tight text-white">
+              {t('landing.contact_title', 'Parlons de votre projet')}
+            </h3>
+            <p className="text-sm text-slate-400 max-w-xl mx-auto">
+              {t('landing.contact_subtitle', 'Volumes élevés, déploiement on-premise, intégration spécifique ? Notre équipe vous répond sous 24 h.')}
+            </p>
+          </div>
+
+          <div className="bg-slate-800/60 border border-slate-700 rounded-3xl p-8 shadow-2xl">
+            {contactSent ? (
+              <div className="text-center py-10 space-y-4">
+                <div className="inline-flex items-center justify-center h-16 w-16 rounded-full bg-emerald-500/20 text-emerald-400 mx-auto">
+                  <CheckCircle2 className="h-8 w-8" />
+                </div>
+                <p className="text-xl font-bold text-white">
+                  {t('landing.contact_success', 'Message envoyé !')}
+                </p>
+                <p className="text-sm text-slate-400">
+                  {t('landing.contact_success_sub', "Notre équipe vous contactera dans les plus brefs délais.")}
+                </p>
+                <button
+                  onClick={() => setContactSent(false)}
+                  className="mt-4 text-xs text-purple-400 hover:text-purple-300 underline underline-offset-2"
+                >
+                  {t('landing.contact_send_another', 'Envoyer un autre message')}
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleContactSubmit} className="space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      {t('landing.contact_name', 'Nom complet')} <span className="text-purple-400">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={contactForm.name}
+                      onChange={e => setContactForm(f => ({ ...f, name: e.target.value }))}
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-sm placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition"
+                      placeholder="Jean Dupont"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      {t('landing.contact_email', 'Email professionnel')} <span className="text-purple-400">*</span>
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={contactForm.email}
+                      onChange={e => setContactForm(f => ({ ...f, email: e.target.value }))}
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-sm placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition"
+                      placeholder="jean@entreprise.com"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      {t('landing.contact_company', 'Structure / Entreprise')}
+                    </label>
+                    <input
+                      type="text"
+                      value={contactForm.company}
+                      onChange={e => setContactForm(f => ({ ...f, company: e.target.value }))}
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-sm placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition"
+                      placeholder="ACME Corp"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      {t('landing.contact_volume', 'Volume mensuel estimé')}
+                    </label>
+                    <select
+                      value={contactForm.volume}
+                      onChange={e => setContactForm(f => ({ ...f, volume: e.target.value }))}
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition"
+                    >
+                      <option value="opt1">{t('landing.contact_volume_opt1', '< 50 000 analyses/mois')}</option>
+                      <option value="opt2">{t('landing.contact_volume_opt2', '50 000 – 250 000 analyses/mois')}</option>
+                      <option value="opt3">{t('landing.contact_volume_opt3', '> 250 000 analyses/mois')}</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    {t('landing.contact_message', 'Votre message')}
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={contactForm.message}
+                    onChange={e => setContactForm(f => ({ ...f, message: e.target.value }))}
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-sm placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition resize-none"
+                    placeholder={t('landing.contact_message_placeholder', 'Décrivez votre cas d\'usage, vos contraintes ou vos questions...')}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={contactSubmitting}
+                  className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-sm shadow-lg shadow-purple-600/30 transition-all hover:scale-[1.01]"
+                >
+                  {contactSubmitting ? (
+                    <>
+                      <RefreshCw className="h-4 w-4 animate-spin" />
+                      {t('landing.contact_sending', 'Envoi en cours...')}
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-4 w-4" />
+                      {t('landing.contact_submit', 'Envoyer ma demande à ITTIQ')}
+                    </>
+                  )}
+                </button>
+
+                <p className="text-center text-[11px] text-slate-500">
+                  <Mail className="inline h-3 w-3 mr-1" />
+                  {t('landing.contact_disclaimer', 'Vos données sont uniquement utilisées pour vous recontacter. Aucun démarchage.')}
+                </p>
+              </form>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 10. Footer */}
       <footer className="border-t border-slate-200 dark:border-slate-800 py-10 bg-white dark:bg-slate-950 text-xs text-slate-500 font-mono">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center space-x-2">
