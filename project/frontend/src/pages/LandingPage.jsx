@@ -31,7 +31,7 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { api, getApiBase } from '../api/client';
 
-export default function LandingPage({ onGoToLogin, onGoToQuickTest }) {
+export default function LandingPage({ onGoToLogin, onGoToRegister, onGoToQuickTest }) {
   const { language, toggleLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
 
@@ -233,7 +233,7 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
             {/* CTAs */}
             <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3.5">
               <button
-                onClick={onGoToQuickTest}
+                onClick={() => onGoToRegister && onGoToRegister('free')}
                 className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm shadow-xl shadow-indigo-600/30 flex items-center justify-center space-x-2 transition-all hover:scale-105"
               >
                 <Zap className="h-4 w-4" />
@@ -646,7 +646,7 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
               </div>
 
               <button
-                onClick={onGoToQuickTest}
+                onClick={() => onGoToRegister && onGoToRegister('free')}
                 className="mt-8 w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-indigo-500 font-bold text-xs text-slate-800 dark:text-slate-200 transition-colors"
               >
                 {t('landing.pricing_cta_free', 'Démarrer Sans Frais')}
@@ -697,7 +697,7 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
               </div>
 
               <button
-                onClick={onGoToQuickTest}
+                onClick={() => onGoToRegister && onGoToRegister('starter')}
                 className="mt-8 w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 font-bold text-xs text-white shadow-md shadow-indigo-600/30 transition-colors"
               >
                 {t('landing.pricing_cta_paid', 'Choisir ce Plan')}
@@ -744,7 +744,7 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
               </div>
 
               <button
-                onClick={onGoToQuickTest}
+                onClick={() => onGoToRegister && onGoToRegister('enterprise')}
                 className="mt-8 w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-indigo-500 font-bold text-xs text-slate-800 dark:text-slate-200 transition-colors"
               >
                 {t('landing.pricing_cta_paid', 'Choisir ce Plan')}
@@ -874,7 +874,7 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
 
             <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
               <button
-                onClick={onGoToQuickTest}
+                onClick={() => onGoToRegister && onGoToRegister('free')}
                 className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-lg shadow-indigo-600/40 transition-all hover:scale-105"
               >
                 {t('landing.cta_banner_btn', 'Créer mon Espace Entreprise')}

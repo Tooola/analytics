@@ -7,6 +7,8 @@ import History from './pages/History';
 import AppsManager from './pages/AppsManager';
 import UsersManager from './pages/UsersManager';
 import Login from './pages/Login';
+import ClientLogin from './pages/client/ClientLogin';
+import ClientRegister from './pages/client/ClientRegister';
 import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
 import { api, getAuthToken, clearAuthToken } from './api/client';
@@ -17,6 +19,7 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState('quick-test');
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [user, setUser] = useState(null);
+  const [selectedPlan, setSelectedPlan] = useState('free'); // plan pré-sélectionné pour l'inscription client
   const { t } = useLanguage();
 
   useEffect(() => {
@@ -69,8 +72,41 @@ function AppContent() {
   if (viewMode === 'landing') {
     return (
       <LandingPage
-        onGoToLogin={() => setViewMode('login')}
+        onGoToLogin={() => setViewMode('client-login')}
+        onGoToRegister={(plan = 'free') => { setSelectedPlan(plan); setViewMode('client-register'); }}
         onGoToQuickTest={() => {
+          setViewMode('dashboard');
+          setActiveTab('quick-test');
+        }}
+      />
+    );
+  }
+
+  // 2. Client Login
+  if (viewMode === 'client-login') {
+    return (
+      <ClientLogin
+        onBackToLanding={() => setViewMode('landing')}
+        onGoToRegister={() => setViewMode('client-register')}
+        onLoginSuccess={(_token, _org) => {
+          // TODO Phase 2D: rediriger vers le dashboard client
+          // Pour l'instant on affiche le dashboard master en attendant
+          setViewMode('dashboard');
+          setActiveTab('quick-test');
+        }}
+      />
+    );
+  }
+
+  // 3. Client Register
+  if (viewMode === 'client-register') {
+    return (
+      <ClientRegister
+        onBackToLanding={() => setViewMode('landing')}
+        onGoToLogin={() => setViewMode('client-login')}
+        defaultPlan={selectedPlan}
+        onRegisterSuccess={(_token, _org) => {
+          // TODO Phase 2D: rediriger vers le dashboard client
           setViewMode('dashboard');
           setActiveTab('quick-test');
         }}
