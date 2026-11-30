@@ -48,6 +48,13 @@ async def lifespan(app: FastAPI):
             )
     except Exception as exc:
         logger.error("Failed to seed dashboard users: %s", exc)
+    # Seed public plans catalogue
+    try:
+        with SessionLocal() as db:
+            from app.services.plans_seed import seed_plans
+            seed_plans(db)
+    except Exception as exc:
+        logger.error("Failed to seed plans: %s", exc)
     yield
     logger.info("Shutting down %s", settings.app_name)
 

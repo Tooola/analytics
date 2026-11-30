@@ -98,3 +98,40 @@ def decode_dashboard_token(token: str) -> dict:
     translate that into a 401.
     """
     return jwt.decode(token, settings.api_key_hash_secret, algorithms=["HS256"])
+
+
+# ---------------------------------------------------------------------------
+# Client (organisation) JWT — completely separate from the dashboard token
+# ---------------------------------------------------------------------------
+
+def create_client_token(member_id: str, org_id: str, email: str, role: str) -> tuple[str, int]:
+    """Create a signed client JWT for an org member. Returns (token, ttl_seconds).
+
+    Payload type is 'client' — decodable but NOT interchangeable with
+    the 'dashboard' type. Guards everywhere check the `type` claim.
+    """
+    now = datetime.now(timezone.utc)
+    ttl_seconds = settings.dashboard_token_expire_minutes * 60  # reuse TTL setting
+    payload = {
+        "sub": member_id,
+        "org_id": org_id,
+        "email": email,
+        "role": role,
+        "type": "client",
+        "iat": int(now.timestamp()),
+        "exp": int(now.timestamp()) + ttl_seconds,
+    }
+    token = jwt.encode(payload, settings.api_key_hash_secret, algorithm="HS256")
+    return token, ttl_seconds
+
+
+def decode_client_token(token: str) -> dict:
+    """Decode and validate a client JWT.
+
+    Raises ``jwt.PyJWTError`` on any problem.
+    Callers must also verify payload['type'] == 'client'.
+    """
+    payload = jwt.decode(token, settings.api_key_hash_secret, algorithms=["HS256"])
+    if payload.get("type") != "client":
+        raise jwt.InvalidTokenError("Token type mismatch: expected 'client'")
+    return payload
