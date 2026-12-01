@@ -16,6 +16,8 @@ export const clientApi = {
   login: (email, password, language = 'fr') =>
     http.post('/api/v1/client/auth/login', { email, password, language }),
   me: () => http.get('/api/v1/client/auth/me'),
+  getOverview: () => http.get('/api/v1/client/auth/overview'),
+  updateProfile: (payload) => http.patch('/api/v1/client/auth/profile', payload),
 
   getOnboardingState: () => http.get('/api/v1/client/onboarding/state'),
   selectPlan: (plan_slug, billing_cycle = 'monthly') =>

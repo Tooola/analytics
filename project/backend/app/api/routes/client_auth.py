@@ -18,12 +18,14 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr, Field, field_validator
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_client_member
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import create_client_token, hash_password, verify_password
+from app.models import AnalysisRun, Application, Dataset, Insight
 from app.models.saas_master import Plan
 from app.models.saas_tenant import (
     EmailOtp,
@@ -170,6 +172,7 @@ def serialize_client_session(db: Session, member: OrgMember, org: Organization) 
             "email": member.email,
             "role": member.role.value if hasattr(member.role, "value") else str(member.role),
             "email_verified": member.email_verified,
+            "created_at": member.created_at.isoformat() if member.created_at else None,
         },
         "org": {
             "id": org.id,
@@ -182,6 +185,7 @@ def serialize_client_session(db: Session, member: OrgMember, org: Organization) 
             "phone": org.phone,
             "currency": org.currency,
             "plan_slug": org.plan.slug if org.plan else "free",
+            "plan_name": (org.plan.name_fr or org.plan.slug) if org.plan else "Gratuit",
             "billing_cycle": org.billing_cycle,
             "intended_plan_slug": org.intended_plan_slug,
             "intended_billing_cycle": org.intended_billing_cycle,
@@ -195,6 +199,7 @@ def serialize_client_session(db: Session, member: OrgMember, org: Organization) 
             "requests_this_month": org.requests_this_month,
             "trial_ends_at": org.trial_ends_at.isoformat() if org.trial_ends_at else None,
             "sub_valid_until": org.sub_valid_until.isoformat() if org.sub_valid_until else None,
+            "created_at": org.created_at.isoformat() if org.created_at else None,
         },
     }
 
@@ -518,3 +523,174 @@ def get_me(
 ) -> dict[str, Any]:
     member, org = deps
     return serialize_client_session(db, member, org)
+
+
+class UpdateProfileRequest(BaseModel):
+    first_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str = Field(..., min_length=1, max_length=100)
+    country: str | None = Field(default=None, min_length=2, max_length=10)
+    state_region: str | None = Field(default=None, max_length=120)
+    city: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=50)
+
+
+@router.patch("/profile")
+def update_profile(
+    body: UpdateProfileRequest,
+    deps: tuple[OrgMember, Organization] = Depends(require_client_member),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Update owner/member profile and organization location/phone."""
+    member, org = deps
+    first = body.first_name.strip()
+    last = body.last_name.strip()
+    member.first_name = first
+    member.last_name = last
+    member.full_name = f"{first} {last}".strip()
+
+    country = validate_country_code(body.country) if body.country else org.country
+    org.country = country
+    if body.state_region is not None:
+        org.state_region = body.state_region.strip() or None
+    if body.city is not None:
+        org.city = body.city.strip() or None
+    if body.phone:
+        org.phone = validate_and_format_phone(body.phone, country)
+
+    db.commit()
+    db.refresh(member)
+    db.refresh(org)
+    return serialize_client_session(db, member, org)
+
+
+@router.get("/overview")
+def get_client_overview(
+    deps: tuple[OrgMember, Organization] = Depends(require_client_member),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return real organization-scoped overview telemetry for the Client Dashboard."""
+    member, org = deps
+    limits = get_effective_limits(db, org)
+
+    apps_count = (
+        db.query(func.count(Application.id))
+        .filter(Application.organization_id == org.id)
+        .scalar()
+        or 0
+    )
+    datasets_count = (
+        db.query(func.count(Dataset.id))
+        .join(Application, Dataset.application_id == Application.id)
+        .filter(Application.organization_id == org.id)
+        .scalar()
+        or 0
+    )
+    runs_q = db.query(AnalysisRun).filter(AnalysisRun.organization_id == org.id)
+    runs_count = runs_q.count()
+
+    insights_count = (
+        db.query(func.count(Insight.id))
+        .join(AnalysisRun, Insight.analysis_run_id == AnalysisRun.id)
+        .filter(AnalysisRun.organization_id == org.id)
+        .scalar()
+        or 0
+    )
+    members_count = (
+        db.query(func.count(OrgMember.id))
+        .filter(OrgMember.org_id == org.id, OrgMember.is_active == True)  # noqa: E712
+        .scalar()
+        or 1
+    )
+
+    now = datetime.now(timezone.utc)
+    cutoff_30 = now - timedelta(days=29)
+    runs_30 = (
+        db.query(AnalysisRun)
+        .filter(
+            AnalysisRun.organization_id == org.id,
+            AnalysisRun.created_at >= cutoff_30,
+        )
+        .order_by(AnalysisRun.created_at.asc())
+        .all()
+    )
+
+    day_buckets: dict[str, dict[str, int]] = {}
+    for offset in range(29, -1, -1):
+        d = (now - timedelta(days=offset)).date().isoformat()
+        day_buckets[d] = {"runs": 0, "insights": 0}
+
+    type_counts: dict[str, int] = {}
+    for run in runs_30:
+        r_date = run.created_at
+        if r_date.tzinfo is None:
+            r_date = r_date.replace(tzinfo=timezone.utc)
+        d_key = r_date.date().isoformat()
+        if d_key in day_buckets:
+            day_buckets[d_key]["runs"] += 1
+            day_buckets[d_key]["insights"] += len(run.insights)
+        for t_raw in (run.analysis_types or "").split(","):
+            t_clean = t_raw.strip().lower()
+            if t_clean:
+                type_counts[t_clean] = type_counts.get(t_clean, 0) + 1
+
+    activity_series = [
+        {
+            "date": date_str,
+            "label": date_str[5:],  # MM-DD
+            "runs": counts["runs"],
+            "insights": counts["insights"],
+        }
+        for date_str, counts in day_buckets.items()
+    ]
+
+    recent = (
+        db.query(AnalysisRun)
+        .filter(AnalysisRun.organization_id == org.id)
+        .order_by(AnalysisRun.created_at.desc())
+        .limit(5)
+        .all()
+    )
+    recent_runs = [
+        {
+            "id": r.id,
+            "dataset_name": r.dataset.name if r.dataset else "quick-test",
+            "analysis_types": [t.strip() for t in (r.analysis_types or "").split(",") if t.strip()],
+            "row_count": r.row_count or 0,
+            "status": r.status.value if hasattr(r.status, "value") else str(r.status),
+            "insights_count": len(r.insights),
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in recent
+    ]
+
+    return {
+        "stats": {
+            "requests_this_month": org.requests_this_month,
+            "max_requests": limits["max_requests"],
+            "apps_count": apps_count,
+            "max_apps": limits["max_apps"],
+            "datasets_count": datasets_count,
+            "runs_count": runs_count,
+            "insights_count": insights_count,
+            "members_count": members_count,
+            "max_members": limits["max_members"],
+        },
+        "engine": {
+            "status": "operational",
+            "ai_provider": settings.ai_provider,
+            "version": "1.0.0",
+        },
+        "checklist": {
+            "email_verified": bool(member.email_verified),
+            "onboarding_completed": bool(org.onboarding_completed),
+            "has_first_run": runs_count > 0 or org.requests_this_month > 0,
+            "has_connected_app": apps_count > 0,
+            "password_configured": True,
+        },
+        "activity_series": activity_series,
+        "analysis_type_breakdown": [
+            {"type": k, "count": v}
+            for k, v in sorted(type_counts.items(), key=lambda x: -x[1])
+        ],
+        "recent_runs": recent_runs,
+    }
