@@ -1,4 +1,4 @@
-"""Public endpoints (no auth required) — Landing CMS, countries, dynamic plans, email check, contact."""
+"""Public endpoints (no auth required) — Auto-detected plans, currencies, CMS, email check, contact."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
@@ -15,9 +15,10 @@ from app.models.saas_master import CmsContent, ContactLead, CurrencyRate, Plan
 from app.models.saas_tenant import OrgMember
 from app.services.currency_country import (
     convert_usd_amount,
-    get_country,
+    detect_country_from_timezone,
     get_enabled_payment_methods,
-    list_countries_payload,
+    resolve_currency_for_country,
+    validate_country_code,
 )
 from app.services.email_service import send_email
 from app.services.platform_config import get_setting
@@ -64,9 +65,9 @@ def serialize_plan(
     }
 
 
-@router.get("/countries")
-def get_countries(db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Return supported countries, regions, dial codes, currencies, and exchange rates."""
+@router.get("/currencies")
+def get_currencies(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Return active currency conversion rates managed by Master Admin."""
     currencies = [
         {
             "code": c.code,
@@ -78,21 +79,27 @@ def get_countries(db: Session = Depends(get_db)) -> dict[str, Any]:
         }
         for c in db.query(CurrencyRate).filter(CurrencyRate.is_active == True).order_by(CurrencyRate.code).all()  # noqa: E712
     ]
-    return {
-        "countries": list_countries_payload(db),
-        "currencies": currencies,
-    }
+    return {"currencies": currencies}
 
 
 @router.get("/plans")
 def get_public_plans(
-    country: str = Query(default="BJ", description="ISO-2 country code"),
-    currency: str | None = Query(default=None, description="Optional currency override (USD, EUR, XOF, ...)"),
+    request: Request,
+    country: str | None = Query(default=None, description="Optional ISO-2 country code"),
+    currency: str | None = Query(default=None, description="Optional currency hint"),
+    timezone: str | None = Query(default=None, description="Browser IANA timezone for automatic detection"),
+    locale: str | None = Query(default=None, description="Browser locale for automatic detection"),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Return public active plans converted dynamically to the selected country/currency."""
-    c_info = get_country(country)
-    target_currency = (currency or c_info.currency).upper()
+    """Return public active plans automatically converted to the visitor's detected country currency."""
+    header_country = request.headers.get("CF-IPCountry") or request.headers.get("X-Country-Code")
+    raw_country = country or header_country or detect_country_from_timezone(timezone, locale)
+    try:
+        country_code = validate_country_code(raw_country)
+    except ValueError:
+        country_code = "US"
+
+    target_currency = resolve_currency_for_country(db, country_code, currency)
 
     plans = (
         db.query(Plan)
@@ -101,7 +108,7 @@ def get_public_plans(
         .all()
     )
     return {
-        "country": c_info.code,
+        "country": country_code,
         "currency": target_currency,
         "plans": [serialize_plan(db, p, target_currency) for p in plans],
         "payment_methods": get_enabled_payment_methods(db),

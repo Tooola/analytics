@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   CreditCard,
   Globe,
-  Layers,
   LogOut,
   Phone,
   RefreshCw,
@@ -25,7 +24,7 @@ import { useClientAuth } from '../ClientAuthContext';
 
 /**
  * ClientOnboardingWizard — Étapes 4 & 5 après vérification email OTP :
- *   Étape 4 : Choix du Plan (dans la devise locale de l'org, plan mémorisé depuis la Landing pré-sélectionné)
+ *   Étape 4 : Choix du Plan (devise locale de l'org, plan mémorisé pré-sélectionné silencieusement)
  *   Étape 5 : Méthode de Paiement (TOUTES les méthodes activées affichées sans restriction par pays)
  */
 export default function ClientOnboardingWizard({ onCompleted, onBackToLanding }) {
@@ -36,13 +35,13 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const [step, setStep] = useState(4); // 4 = Choose Plan | 5 = Payment Method
+  const [step, setStep] = useState(4);
   const [org, setOrg] = useState(null);
   const [plans, setPlans] = useState([]);
   const [paymentMethods, setPaymentMethods] = useState([]);
 
   const [selectedSlug, setSelectedSlug] = useState('free');
-  const [billingCycle, setBillingCycle] = useState('monthly'); // monthly | yearly
+  const [billingCycle, setBillingCycle] = useState('monthly');
   const [checkout, setCheckout] = useState(null);
 
   const [selectedProvider, setSelectedProvider] = useState('sandbox');
@@ -72,7 +71,6 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
         }
 
         if ((data.payment_methods || []).length > 0) {
-          // Default to paypal or first enabled method; user freely chooses any method
           const hasSandbox = data.payment_methods.find((m) => m.id === 'sandbox');
           setSelectedProvider(hasSandbox ? 'sandbox' : data.payment_methods[0].id);
         }
@@ -149,7 +147,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
-        <RefreshCw className="h-8 w-8 text-emerald-600 animate-spin" />
+        <RefreshCw className="h-8 w-8 text-indigo-600 animate-spin" />
       </div>
     );
   }
@@ -159,7 +157,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
       {/* Header */}
       <header className="px-6 py-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-950/90 backdrop-blur-sm">
         <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-xl bg-gradient-to-tr from-emerald-600 to-indigo-600 flex items-center justify-center text-white">
+          <div className="h-8 w-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-indigo-500 flex items-center justify-center text-white shadow-sm shadow-indigo-600/30">
             <Activity className="h-4 w-4" />
           </div>
           <div>
@@ -173,7 +171,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
             onClick={toggleLanguage}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300"
           >
-            <Globe className="h-3.5 w-3.5" />
+            <Globe className="h-3.5 w-3.5 text-indigo-500" />
             <span className="uppercase">{language}</span>
           </button>
           <button
@@ -190,10 +188,10 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
       </header>
 
       <div className="flex-1 max-w-5xl w-full mx-auto px-4 py-10">
-        {/* Stepper Pills inspired by Screenshot 4 (Plan & Payment, no Business Verification) */}
-        <div className="flex items-center justify-center gap-3 mb-8">
-          <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
-            <CheckCircle2 className="h-4 w-4" />
+        {/* Stepper Pills — Indigo/Blue App Palette */}
+        <div className="flex items-center justify-center gap-3 mb-8 flex-wrap">
+          <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
+            <CheckCircle2 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
             <span>{t('onboarding.pill_verified', 'Compte & Email Vérifiés')}</span>
           </div>
           <div className="w-6 h-0.5 bg-slate-200 dark:bg-slate-800" />
@@ -202,8 +200,8 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
             onClick={() => step === 5 && setStep(4)}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
               step === 4
-                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25'
-                : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 cursor-pointer'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
+                : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 cursor-pointer'
             }`}
           >
             <CreditCard className="h-4 w-4" />
@@ -213,7 +211,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
           <div
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
               step === 5
-                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
                 : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-400'
             }`}
           >
@@ -248,7 +246,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                   onClick={() => setBillingCycle('monthly')}
                   className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
                     billingCycle === 'monthly'
-                      ? 'bg-emerald-600 text-white shadow-sm'
+                      ? 'bg-indigo-600 text-white shadow-sm'
                       : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -259,24 +257,23 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                   onClick={() => setBillingCycle('yearly')}
                   className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
                     billingCycle === 'yearly'
-                      ? 'bg-emerald-600 text-white shadow-sm'
+                      ? 'bg-indigo-600 text-white shadow-sm'
                       : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   <span>{t('landing.pricing_yearly', 'Facturation Annuelle')}</span>
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px]">
+                  <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-[10px] font-extrabold">
                     -17%
                   </span>
                 </button>
               </div>
             </div>
 
-            {/* Dynamic Plans Grid */}
+            {/* Dynamic Plans Grid (silently pre-selected, no visible "Choix mémorisé" badge) */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {plans.map((p) => {
                 const isSelected = selectedSlug === p.slug;
                 const price = billingCycle === 'yearly' ? p.yearly_price : p.monthly_price;
-                const isIntended = org?.intended_plan_slug === p.slug;
 
                 return (
                   <div
@@ -284,15 +281,13 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                     onClick={() => setSelectedSlug(p.slug)}
                     className={`cursor-pointer rounded-3xl p-6 bg-white dark:bg-slate-900 transition-all relative flex flex-col justify-between ${
                       isSelected
-                        ? 'border-2 border-emerald-600 ring-4 ring-emerald-500/15 shadow-xl'
-                        : 'border border-slate-200 dark:border-slate-800 hover:border-emerald-300 shadow-sm'
+                        ? 'border-2 border-indigo-600 ring-4 ring-indigo-500/15 shadow-xl'
+                        : 'border border-slate-200 dark:border-slate-800 hover:border-indigo-300 shadow-sm'
                     }`}
                   >
-                    {(p.is_featured || isIntended) && (
+                    {p.is_featured && (
                       <span className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-indigo-600 text-white shadow-md whitespace-nowrap">
-                        {isIntended
-                          ? t('onboarding.badge_intended', 'Choix mémorisé')
-                          : t('onboarding.badge_popular', 'Le Plus Populaire')}
+                        {t('onboarding.badge_popular', 'Le Plus Populaire')}
                       </span>
                     )}
 
@@ -303,7 +298,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                         </h3>
                         <div
                           className={`h-5 w-5 rounded-full border-2 flex items-center justify-center ${
-                            isSelected ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 dark:border-slate-600'
+                            isSelected ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 dark:border-slate-600'
                           }`}
                         >
                           {isSelected && <Check className="h-3 w-3" />}
@@ -323,7 +318,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                         </span>
                       </div>
                       {!p.is_free && billingCycle === 'yearly' && (
-                        <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-1">
+                        <p className="text-[11px] text-indigo-600 dark:text-indigo-400 font-semibold mt-1">
                           {formatMoney(price * 12, p.currency, p.currency_symbol, p.currency_decimals, language)}{' '}
                           {t('onboarding.billed_yearly', 'facturés par an')}
                         </p>
@@ -331,26 +326,26 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
 
                       <div className="mt-6 space-y-2.5 text-xs text-slate-600 dark:text-slate-300 border-t border-slate-100 dark:border-slate-800 pt-4">
                         <div className="flex items-center gap-2">
-                          <Check className="h-4 w-4 text-emerald-500 shrink-0" />
+                          <Check className="h-4 w-4 text-indigo-500 shrink-0" />
                           <span>
                             <strong>{p.max_requests < 0 ? '∞' : p.max_requests}</strong>{' '}
                             {t('onboarding.feat_requests', 'analyses / mois')}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <Check className="h-4 w-4 text-emerald-500 shrink-0" />
+                          <Check className="h-4 w-4 text-indigo-500 shrink-0" />
                           <span>
                             {p.max_apps < 0 ? '∞' : p.max_apps} {t('onboarding.feat_apps', 'Application(s)')}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <Check className="h-4 w-4 text-emerald-500 shrink-0" />
+                          <Check className="h-4 w-4 text-indigo-500 shrink-0" />
                           <span>
                             {p.max_members < 0 ? '∞' : p.max_members} {t('onboarding.feat_members', 'Membre(s)')}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <Check className="h-4 w-4 text-emerald-500 shrink-0" />
+                          <Check className="h-4 w-4 text-indigo-500 shrink-0" />
                           <span>
                             {t('onboarding.feat_history', 'Historique')} {p.history_days < 0 ? '∞' : `${p.history_days}j`}
                           </span>
@@ -359,7 +354,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                     </div>
 
                     <div className="mt-6 pt-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center gap-1">
-                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                      <ShieldCheck className="h-3.5 w-3.5 text-indigo-500" />
                       <span>{p.is_free ? t('onboarding.free_trial_note', 'Activation sans carte bancaire') : t('onboarding.paid_note', 'Changement / résiliation à tout moment')}</span>
                     </div>
                   </div>
@@ -372,7 +367,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                 type="button"
                 onClick={handlePlanContinue}
                 disabled={submitting || !activePlan}
-                className="px-8 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-sm shadow-xl shadow-emerald-600/25 flex items-center gap-2 transition-all hover:scale-[1.01]"
+                className="px-8 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-bold text-sm shadow-xl shadow-indigo-600/25 flex items-center gap-2 transition-all hover:scale-[1.01]"
               >
                 {submitting ? (
                   <RefreshCw className="h-4 w-4 animate-spin" />
@@ -406,7 +401,6 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                 </p>
               </div>
 
-              {/* Order Summary */}
               {checkout && (
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-4">
                   <div>
@@ -420,7 +414,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">
+                    <p className="text-2xl font-black text-indigo-600 dark:text-indigo-400 font-mono">
                       {formatMoney(checkout.total_amount, checkout.currency, checkout.symbol, checkout.decimals, language)}
                     </p>
                     {checkout.currency !== 'USD' && (
@@ -430,7 +424,6 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                 </div>
               )}
 
-              {/* All enabled payment methods (no country filtering) */}
               <div className="space-y-3">
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                   {t('onboarding.choose_method', 'Moyen de paiement')}
@@ -444,7 +437,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                       key={m.id}
                       className={`flex items-start gap-3.5 p-4 rounded-2xl border-2 cursor-pointer transition-all ${
                         active
-                          ? 'border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/30 ring-2 ring-emerald-500/20'
+                          ? 'border-indigo-600 bg-indigo-50/60 dark:bg-indigo-950/30 ring-2 ring-indigo-500/20'
                           : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
                       }`}
                     >
@@ -458,7 +451,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                       />
                       <div
                         className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${
-                          active ? 'bg-emerald-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                          active ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
                         }`}
                       >
                         <Icon className="h-5 w-5" />
@@ -481,7 +474,6 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                 })}
               </div>
 
-              {/* Optional phone input when Mobile Money is chosen */}
               {selectedProvider === 'pawapay' && (
                 <div>
                   <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
@@ -494,7 +486,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                     value={momoPhone}
                     onChange={(e) => setMomoPhone(e.target.value)}
                     placeholder="+229 01 65 56 56 65"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
               )}
@@ -514,7 +506,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-1.5"
+                  className="py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-bold text-xs shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-1.5"
                 >
                   {submitting ? (
                     <RefreshCw className="h-4 w-4 animate-spin" />

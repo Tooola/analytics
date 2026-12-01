@@ -27,11 +27,32 @@ import {
   Mail,
   Send
 } from 'lucide-react';
+import { Country } from 'country-state-city';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { api, getApiBase } from '../api/client';
 import { publicApi } from '../portals/public/publicApi';
 import { formatMoney } from '../shared/utils/currency';
+
+function autoDetectVisitorCountry() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const all = Country.getAllCountries();
+    if (tz) {
+      const matched = all.find((c) => (c.timezones || []).some((z) => z.zoneName === tz));
+      if (matched) return { country: matched.isoCode, currency: matched.currency };
+    }
+    const lang = navigator.language || '';
+    if (lang.includes('-')) {
+      const region = lang.split('-').pop().toUpperCase();
+      const matched = all.find((c) => c.isoCode === region);
+      if (matched) return { country: matched.isoCode, currency: matched.currency };
+    }
+  } catch {
+    /* fallback */
+  }
+  return { country: '', currency: '' };
+}
 
 export default function LandingPage({ onGoToLogin, onGoToRegister, onGoToQuickTest }) {
   const { language, toggleLanguage, t } = useLanguage();
@@ -43,9 +64,7 @@ export default function LandingPage({ onGoToLogin, onGoToRegister, onGoToQuickTe
   const [billingCycle, setBillingCycle] = useState('monthly'); // 'monthly' | 'yearly'
   const [health, setHealth] = useState(null);
 
-  // Dynamic Country / Plans / CMS from backend
-  const [countries, setCountries] = useState([]);
-  const [selectedCountry, setSelectedCountry] = useState('BJ');
+  // Dynamic Plans & CMS from backend (country/currency auto-detected silently)
   const [plans, setPlans] = useState([]);
   const [plansLoading, setPlansLoading] = useState(true);
   const [cmsSections, setCmsSections] = useState({});
@@ -84,15 +103,13 @@ export default function LandingPage({ onGoToLogin, onGoToRegister, onGoToQuickTe
 
   useEffect(() => {
     api.getHealth().then(setHealth).catch(() => setHealth(null));
-    publicApi.getCountries().then((res) => setCountries(res?.countries || [])).catch(() => {});
     publicApi.getLandingCms().then((res) => setCmsSections(res?.sections || {})).catch(() => {});
-  }, []);
 
-  useEffect(() => {
     let active = true;
+    const detected = autoDetectVisitorCountry();
     setPlansLoading(true);
     publicApi
-      .getPlans(selectedCountry)
+      .getPlans(detected.country, detected.currency)
       .then((res) => {
         if (active) setPlans(res?.plans || []);
       })
@@ -103,7 +120,7 @@ export default function LandingPage({ onGoToLogin, onGoToRegister, onGoToQuickTe
     return () => {
       active = false;
     };
-  }, [selectedCountry]);
+  }, []);
 
   const handleCopyCmd = (text) => {
     navigator.clipboard.writeText(text);
@@ -623,23 +640,8 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
               {cms('pricing', 'subtitle', t('landing.pricing_subtitle', 'Commencez gratuitement, passez à l\'échelle quand vous êtes prêt. Tous les forfaits incluent le moteur de calcul et l\'IA.'))}
             </p>
 
-            {/* Controls: Country/Currency Selector + Toggle Monthly / Yearly */}
-            <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
-              {countries.length > 0 && (
-                <select
-                  value={selectedCountry}
-                  onChange={(e) => setSelectedCountry(e.target.value)}
-                  aria-label="Pays et devise"
-                  className="px-3.5 py-2 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  {countries.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {language === 'en' ? c.name_en : c.name_fr} ({c.currency})
-                    </option>
-                  ))}
-                </select>
-              )}
-
+            {/* Toggle Monthly / Yearly (currency auto-detected invisibly) */}
+            <div className="pt-4 flex items-center justify-center">
               <div className="p-1 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 inline-flex items-center space-x-1">
                 <button
                   onClick={() => setBillingCycle('monthly')}

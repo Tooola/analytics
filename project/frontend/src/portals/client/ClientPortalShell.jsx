@@ -56,7 +56,7 @@ export default function ClientPortalShell({ onBackToLanding }) {
         <div className="space-y-5">
           {/* Org Header */}
           <div className="flex items-center gap-3 px-2 pt-1">
-            <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-indigo-600 text-white flex items-center justify-center shadow-sm shrink-0">
+            <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-purple-600 text-white flex items-center justify-center shadow-sm shadow-indigo-600/30 shrink-0">
               <Building2 className="h-5 w-5" />
             </div>
             <div className="min-w-0">
@@ -160,8 +160,8 @@ export default function ClientPortalShell({ onBackToLanding }) {
             <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-xs font-bold mb-3">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-xs font-bold mb-3">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
                     <span>{t('client.workspace_ready', 'Espace Organisation Actif')}</span>
                   </div>
                   <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">
@@ -186,7 +186,7 @@ export default function ClientPortalShell({ onBackToLanding }) {
               <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                 <p className="text-xs text-slate-500">{t('client.kpi_plan', 'Plan actuel')}</p>
                 <p className="text-xl font-extrabold text-slate-900 dark:text-white uppercase mt-1">{org?.plan_slug}</p>
-                <p className="text-[11px] text-emerald-600 font-semibold mt-1 uppercase">{org?.status}</p>
+                <p className="text-[11px] text-indigo-600 dark:text-indigo-400 font-semibold mt-1 uppercase">{org?.status}</p>
               </div>
               <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                 <p className="text-xs text-slate-500">{t('client.kpi_requests', 'Requêtes / mois')}</p>

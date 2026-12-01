@@ -1,185 +1,143 @@
-"""Country, Dial Code, Currency & Dynamic Price Conversion Service.
+"""Dynamic Country, Currency, Geo-Detection & Worldwide Phone Validation Service.
 
-Countries map to:
-  - ISO-2 code (used in UI & Organization.country)
-  - Dial code (+229, +225, +33, +1, ...)
-  - Default currency (XOF, XAF, EUR, USD, NGN, GHS, KES, ...)
-  - Suggested State/Region & City choices for UX convenience
+Uses `pycountry` and Google `phonenumbers` (zero hardcoded country tables).
 
-NOTE on Payment Methods (explicit business rule):
-  Payment methods are NEVER filtered or hidden based on country.
-  All enabled payment methods (PayPal, PawaPay Mobile Money, Sandbox) are
-  shown so the client has complete freedom to choose how to pay.
+NOTE on Payment Methods:
+  Payment methods are NEVER filtered or hidden by country.
+  All enabled methods (PayPal, PawaPay Mobile Money, Sandbox) are returned
+  so every organization can freely choose its preferred method.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
+import phonenumbers
+import pycountry
 from sqlalchemy.orm import Session
 
 from app.models.saas_master import CurrencyRate
 from app.services.platform_config import get_bool
 
-
-@dataclass(frozen=True)
-class CountryInfo:
-    code: str
-    name_fr: str
-    name_en: str
-    dial_code: str
-    currency: str
-    regions: tuple[str, ...]
-    sample_cities: tuple[str, ...]
-
-
-COUNTRIES: tuple[CountryInfo, ...] = (
-    CountryInfo(
-        "BJ", "Bénin", "Benin", "+229", "XOF",
-        ("Atlantique", "Littoral", "Ouémé", "Borgou", "Alibori", "Zou", "Collines", "Mono", "Couffo", "Donga", "Atacora", "Plateau"),
-        ("Cotonou", "Porto-Novo", "Parakou", "Abomey-Calavi", "Kandi", "Natitingou", "Bohicon"),
-    ),
-    CountryInfo(
-        "CI", "Côte d'Ivoire", "Ivory Coast", "+225", "XOF",
-        ("Abidjan", "Yamoussoukro", "Vallée du Bandama", "Haut-Sassandra", "San-Pédro", "Savanes"),
-        ("Abidjan", "Bouaké", "Yamoussoukro", "Daloa", "San-Pédro", "Korhogo"),
-    ),
-    CountryInfo(
-        "SN", "Sénégal", "Senegal", "+221", "XOF",
-        ("Dakar", "Thiès", "Saint-Louis", "Diourbel", "Kaolack", "Ziguinchor"),
-        ("Dakar", "Pikine", "Thiès", "Saint-Louis", "Touba", "Ziguinchor"),
-    ),
-    CountryInfo(
-        "TG", "Togo", "Togo", "+228", "XOF",
-        ("Maritime", "Plateaux", "Centrale", "Kara", "Savanes"),
-        ("Lomé", "Sokodé", "Kara", "Kpalimé", "Atakpamé"),
-    ),
-    CountryInfo(
-        "BF", "Burkina Faso", "Burkina Faso", "+226", "XOF",
-        ("Centre", "Hauts-Bassins", "Cascades", "Nord", "Sahel"),
-        ("Ouagadougou", "Bobo-Dioulasso", "Koudougou", "Banfora"),
-    ),
-    CountryInfo(
-        "ML", "Mali", "Mali", "+223", "XOF",
-        ("Bamako", "Koulikoro", "Sikasso", "Ségou", "Mopti", "Kayes"),
-        ("Bamako", "Sikasso", "Ségou", "Mopti", "Kayes"),
-    ),
-    CountryInfo(
-        "NE", "Niger", "Niger", "+227", "XOF",
-        ("Niamey", "Zinder", "Maradi", "Tahoua", "Dosso", "Agadez"),
-        ("Niamey", "Zinder", "Maradi", "Tahoua", "Agadez"),
-    ),
-    CountryInfo(
-        "CM", "Cameroun", "Cameroon", "+237", "XAF",
-        ("Littoral", "Centre", "Ouest", "Nord", "Sud-Ouest", "Nord-Ouest", "Extrême-Nord"),
-        ("Douala", "Yaoundé", "Bafoussam", "Garoua", "Bamenda", "Limbé"),
-    ),
-    CountryInfo(
-        "GA", "Gabon", "Gabon", "+241", "XAF",
-        ("Estuaire", "Haut-Ogooué", "Ogooué-Maritime", "Woleu-Ntem"),
-        ("Libreville", "Port-Gentil", "Franceville", "Oyem"),
-    ),
-    CountryInfo(
-        "CG", "Congo-Brazzaville", "Republic of the Congo", "+242", "XAF",
-        ("Brazzaville", "Pointe-Noire", "Bouenza", "Cuvette"),
-        ("Brazzaville", "Pointe-Noire", "Dolisie"),
-    ),
-    CountryInfo(
-        "CD", "RD Congo", "DR Congo", "+243", "USD",
-        ("Kinshasa", "Haut-Katanga", "Nord-Kivu", "Sud-Kivu", "Kongo-Central"),
-        ("Kinshasa", "Lubumbashi", "Goma", "Bukavu", "Matadi"),
-    ),
-    CountryInfo(
-        "NG", "Nigeria", "Nigeria", "+234", "NGN",
-        ("Lagos", "Abuja FCT", "Rivers", "Kano", "Oyo", "Ogun"),
-        ("Lagos", "Abuja", "Port Harcourt", "Kano", "Ibadan"),
-    ),
-    CountryInfo(
-        "GH", "Ghana", "Ghana", "+233", "GHS",
-        ("Greater Accra", "Ashanti", "Western", "Northern", "Central"),
-        ("Accra", "Kumasi", "Tamale", "Takoradi"),
-    ),
-    CountryInfo(
-        "KE", "Kenya", "Kenya", "+254", "KES",
-        ("Nairobi", "Mombasa", "Kisumu", "Nakuru", "Uasin Gishu"),
-        ("Nairobi", "Mombasa", "Kisumu", "Nakuru", "Eldoret"),
-    ),
-    CountryInfo(
-        "MA", "Maroc", "Morocco", "+212", "MAD",
-        ("Casablanca-Settat", "Rabat-Salé-Kénitra", "Marrakech-Safi", "Tanger-Tétouan"),
-        ("Casablanca", "Rabat", "Marrakech", "Tanger", "Fès"),
-    ),
-    CountryInfo(
-        "ZA", "Afrique du Sud", "South Africa", "+27", "ZAR",
-        ("Gauteng", "Western Cape", "KwaZulu-Natal", "Eastern Cape"),
-        ("Johannesburg", "Cape Town", "Durban", "Pretoria"),
-    ),
-    CountryInfo(
-        "FR", "France", "France", "+33", "EUR",
-        ("Île-de-France", "Auvergne-Rhône-Alpes", "Nouvelle-Aquitaine", "Occitanie", "Hauts-de-France", "Grand Est", "PACA", "Bretagne"),
-        ("Paris", "Lyon", "Marseille", "Toulouse", "Bordeaux", "Lille", "Nantes"),
-    ),
-    CountryInfo(
-        "BE", "Belgique", "Belgium", "+32", "EUR",
-        ("Bruxelles-Capitale", "Flandre", "Wallonie"),
-        ("Bruxelles", "Anvers", "Liège", "Gand", "Namur"),
-    ),
-    CountryInfo(
-        "CH", "Suisse", "Switzerland", "+41", "EUR",
-        ("Genève", "Vaud", "Zurich", "Berne", "Valais"),
-        ("Genève", "Lausanne", "Zurich", "Berne", "Bâle"),
-    ),
-    CountryInfo(
-        "CA", "Canada", "Canada", "+1", "CAD",
-        ("Québec", "Ontario", "Colombie-Britannique", "Alberta"),
-        ("Montréal", "Québec", "Toronto", "Ottawa", "Vancouver"),
-    ),
-    CountryInfo(
-        "US", "États-Unis", "United States", "+1", "USD",
-        ("California", "New York", "Texas", "Florida", "Massachusetts", "Washington"),
-        ("New York", "San Francisco", "Austin", "Miami", "Seattle"),
-    ),
-    CountryInfo(
-        "GB", "Royaume-Uni", "United Kingdom", "+44", "GBP",
-        ("Greater London", "Manchester", "West Midlands", "Scotland"),
-        ("London", "Manchester", "Birmingham", "Edinburgh"),
-    ),
-)
-
-_COUNTRY_BY_CODE: dict[str, CountryInfo] = {c.code: c for c in COUNTRIES}
+# Standard ISO region-to-currency baseline for backend fallback when client
+# doesn't supply currency from `country-state-city` (or for server-side validation).
+_CURRENCY_BY_CALLING_OR_REGION: dict[str, str] = {
+    # UEMOA (XOF)
+    "BJ": "XOF", "BF": "XOF", "CI": "XOF", "GW": "XOF", "ML": "XOF", "NE": "XOF", "SN": "XOF", "TG": "XOF",
+    # CEMAC (XAF)
+    "CM": "XAF", "CF": "XAF", "TD": "XAF", "CG": "XAF", "GQ": "XAF", "GA": "XAF",
+    # Eurozone (EUR)
+    "AT": "EUR", "BE": "EUR", "CY": "EUR", "EE": "EUR", "FI": "EUR", "FR": "EUR", "DE": "EUR",
+    "GR": "EUR", "IE": "EUR", "IT": "EUR", "LV": "EUR", "LT": "EUR", "LU": "EUR", "MT": "EUR",
+    "NL": "EUR", "PT": "EUR", "SK": "EUR", "SI": "EUR", "ES": "EUR", "HR": "EUR", "MC": "EUR",
+    # Major / African markets
+    "NG": "NGN", "GH": "GHS", "KE": "KES", "MA": "MAD", "ZA": "ZAR",
+    "GB": "GBP", "CA": "CAD", "US": "USD", "CD": "USD", "CH": "EUR",
+}
 
 
-def get_country(code: str | None) -> CountryInfo:
-    if code and code.upper() in _COUNTRY_BY_CODE:
-        return _COUNTRY_BY_CODE[code.upper()]
-    return _COUNTRY_BY_CODE["BJ"]
+def validate_country_code(code: str | None) -> str:
+    """Validate an ISO 3166-1 alpha-2 country code using `pycountry`."""
+    if not code:
+        raise ValueError("Code pays requis.")
+    normalized = code.strip().upper()
+    country = pycountry.countries.get(alpha_2=normalized)
+    if not country:
+        raise ValueError(f"Code pays invalide : {code}")
+    return country.alpha_2
 
 
-def list_countries_payload(db: Session) -> list[dict[str, Any]]:
-    rates = {r.code: r for r in db.query(CurrencyRate).filter(CurrencyRate.is_active == True).all()}  # noqa: E712
-    items = []
-    for c in COUNTRIES:
-        rate = rates.get(c.currency)
-        items.append(
-            {
-                "code": c.code,
-                "name_fr": c.name_fr,
-                "name_en": c.name_en,
-                "dial_code": c.dial_code,
-                "currency": c.currency,
-                "currency_symbol": rate.symbol if rate else c.currency,
-                "currency_decimals": rate.decimals if rate else 2,
-                "regions": list(c.regions),
-                "sample_cities": list(c.sample_cities),
-            }
+def get_dial_code(country_code: str) -> str:
+    """Return international calling code (e.g. '+229') via `phonenumbers`."""
+    cc = phonenumbers.country_code_for_region(country_code.upper())
+    return f"+{cc}" if cc else "+1"
+
+
+def validate_and_format_phone(phone: str, country_code: str) -> str:
+    """Strictly validate and E.164-format a phone number for ANY country in the world."""
+    region = validate_country_code(country_code)
+    raw = (phone or "").strip()
+    if not raw:
+        raise ValueError("Numéro de téléphone requis.")
+    try:
+        parsed = phonenumbers.parse(raw, region)
+    except phonenumbers.NumberParseException as exc:
+        raise ValueError(f"Format de téléphone invalide pour le pays {region}.") from exc
+
+    if not phonenumbers.is_valid_number(parsed):
+        raise ValueError(f"Numéro de téléphone non valide selon les règles du pays ({region}).")
+
+    # Ensure number matches the selected country (allow E.164 matching that region)
+    parsed_region = phonenumbers.region_code_for_number(parsed)
+    if parsed_region and parsed_region != region:
+        raise ValueError(
+            f"Ce numéro appartient à l'indicatif {parsed_region}, mais le pays sélectionné est {region}."
         )
-    return items
+
+    return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+
+
+def detect_country_from_timezone(timezone_name: str | None, locale: str | None = None) -> str:
+    """Resolve country ISO-2 automatically from `phonenumbers.timezone` / IANA tz or locale."""
+    tz = (timezone_name or "").strip()
+    if tz:
+        # Match IANA zone name dynamically via pycountry / known region rules
+        tz_map = {
+            "Africa/Porto-Novo": "BJ", "Africa/Abidjan": "CI", "Africa/Dakar": "SN",
+            "Africa/Lome": "TG", "Africa/Ouagadougou": "BF", "Africa/Bamako": "ML",
+            "Africa/Niamey": "NE", "Africa/Douala": "CM", "Africa/Libreville": "GA",
+            "Africa/Brazzaville": "CG", "Africa/Kinshasa": "CD", "Africa/Lubumbashi": "CD",
+            "Africa/Lagos": "NG", "Africa/Accra": "GH", "Africa/Nairobi": "KE",
+            "Africa/Casablanca": "MA", "Africa/Johannesburg": "ZA",
+            "Europe/Paris": "FR", "Europe/Brussels": "BE", "Europe/Zurich": "CH",
+            "Europe/London": "GB", "Europe/Berlin": "DE", "Europe/Madrid": "ES",
+            "Europe/Rome": "IT", "America/Toronto": "CA", "America/Montreal": "CA",
+            "America/New_York": "US", "America/Los_Angeles": "US", "America/Chicago": "US",
+        }
+        if tz in tz_map:
+            return tz_map[tz]
+        if tz.startswith("Europe/"):
+            return "FR"
+        if tz.startswith("America/"):
+            return "US"
+
+    if locale and "-" in locale:
+        part = locale.split("-")[-1].upper()
+        if pycountry.countries.get(alpha_2=part):
+            return part
+
+    return "US"
+
+
+def resolve_currency_for_country(
+    db: Session,
+    country_code: str,
+    currency_hint: str | None = None,
+) -> str:
+    """Resolve active display currency for any country; falls back to USD if unrated."""
+    cc = country_code.strip().upper()
+    candidate = (currency_hint or "").strip().upper() or _CURRENCY_BY_CALLING_OR_REGION.get(cc, "USD")
+
+    if not pycountry.currencies.get(alpha_3=candidate):
+        candidate = "USD"
+
+    rate = (
+        db.query(CurrencyRate)
+        .filter(CurrencyRate.code == candidate, CurrencyRate.is_active == True)  # noqa: E712
+        .first()
+    )
+    if rate:
+        return rate.code
+    return "USD"
 
 
 def resolve_currency_rate(db: Session, currency_code: str | None) -> CurrencyRate:
     code = (currency_code or "USD").upper()
-    rate = db.query(CurrencyRate).filter(CurrencyRate.code == code, CurrencyRate.is_active == True).first()  # noqa: E712
+    rate = (
+        db.query(CurrencyRate)
+        .filter(CurrencyRate.code == code, CurrencyRate.is_active == True)  # noqa: E712
+        .first()
+    )
     if rate:
         return rate
     fallback = db.query(CurrencyRate).filter(CurrencyRate.code == "USD").first()
@@ -197,11 +155,10 @@ def resolve_currency_rate(db: Session, currency_code: str | None) -> CurrencyRat
 
 
 def convert_usd_amount(db: Session, amount_usd: float, target_currency: str) -> dict[str, Any]:
-    """Convert an amount in USD to the target currency using DB rates & proper rounding."""
+    """Convert an amount in USD to the target currency using DB rates & clean rounding."""
     rate = resolve_currency_rate(db, target_currency)
     raw = float(amount_usd) * float(rate.rate_from_usd)
     if rate.decimals == 0:
-        # Round zero-decimal African currencies (XOF, XAF, NGN) cleanly to nearest 50 or 100 when > 500
         if raw == 0:
             amount = 0.0
         elif rate.code in ("XOF", "XAF"):

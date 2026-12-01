@@ -32,7 +32,11 @@ from app.models.saas_tenant import (
     OrgMemberRole,
     OrgStatus,
 )
-from app.services.currency_country import get_country
+from app.services.currency_country import (
+    resolve_currency_for_country,
+    validate_and_format_phone,
+    validate_country_code,
+)
 from app.services.email_service import send_otp_email
 from app.services.platform_config import get_int
 from app.services.quota_service import get_effective_limits
@@ -45,10 +49,11 @@ _SPECIAL_RE = re.compile(r"[!@#$%^&*()_+\-=\[\]{};':\"\\|,.<>/?`~]")
 class RegisterRequest(BaseModel):
     org_name: str = Field(..., min_length=2, max_length=200)
     org_type: str = Field(default="startup", max_length=80)
-    country: str = Field(default="BJ", min_length=2, max_length=10)
+    country: str = Field(..., min_length=2, max_length=10)
     state_region: str | None = Field(default=None, max_length=120)
     city: str | None = Field(default=None, max_length=120)
-    phone: str = Field(..., min_length=5, max_length=50)
+    phone: str = Field(..., min_length=4, max_length=50)
+    currency: str | None = Field(default=None, max_length=10)
 
     first_name: str = Field(..., min_length=1, max_length=100)
     last_name: str = Field(..., min_length=1, max_length=100)
@@ -227,7 +232,14 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict[str, 
             intended_slug = p.slug
 
     intended_cycle = "yearly" if body.intended_cycle == "yearly" else "monthly"
-    country_info = get_country(body.country)
+
+    try:
+        country_code = validate_country_code(body.country)
+        formatted_phone = validate_and_format_phone(body.phone, country_code)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    resolved_currency = resolve_currency_for_country(db, country_code, body.currency)
     full_name = f"{body.first_name.strip()} {body.last_name.strip()}".strip()
 
     if existing_member and not existing_member.email_verified:
@@ -238,11 +250,11 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict[str, 
                 name=body.org_name.strip(),
                 slug=slug,
                 org_type=body.org_type.strip(),
-                country=country_info.code,
+                country=country_code,
                 state_region=(body.state_region or "").strip() or None,
                 city=(body.city or "").strip() or None,
-                phone=body.phone.strip(),
-                currency=country_info.currency,
+                phone=formatted_phone,
+                currency=resolved_currency,
                 plan_id=free_plan.id,
                 billing_cycle="monthly",
                 intended_plan_slug=intended_slug,
@@ -264,11 +276,11 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict[str, 
             org.name = body.org_name.strip()
             org.slug = _make_unique_slug(db, _slugify(body.org_name), ignore_org_id=org.id)
             org.org_type = body.org_type.strip()
-            org.country = country_info.code
+            org.country = country_code
             org.state_region = (body.state_region or "").strip() or None
             org.city = (body.city or "").strip() or None
-            org.phone = body.phone.strip()
-            org.currency = country_info.currency
+            org.phone = formatted_phone
+            org.currency = resolved_currency
             org.intended_plan_slug = intended_slug
             org.intended_billing_cycle = intended_cycle
             org.onboarding_step = 3
@@ -285,11 +297,11 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict[str, 
             name=body.org_name.strip(),
             slug=slug,
             org_type=body.org_type.strip(),
-            country=country_info.code,
+            country=country_code,
             state_region=(body.state_region or "").strip() or None,
             city=(body.city or "").strip() or None,
-            phone=body.phone.strip(),
-            currency=country_info.currency,
+            phone=formatted_phone,
+            currency=resolved_currency,
             plan_id=free_plan.id,
             billing_cycle="monthly",
             intended_plan_slug=intended_slug,
