@@ -30,6 +30,8 @@ import {
 import { useLanguage } from '../i18n/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { api, getApiBase } from '../api/client';
+import { publicApi } from '../portals/public/publicApi';
+import { formatMoney } from '../shared/utils/currency';
 
 export default function LandingPage({ onGoToLogin, onGoToRegister, onGoToQuickTest }) {
   const { language, toggleLanguage, t } = useLanguage();
@@ -41,6 +43,18 @@ export default function LandingPage({ onGoToLogin, onGoToRegister, onGoToQuickTe
   const [billingCycle, setBillingCycle] = useState('monthly'); // 'monthly' | 'yearly'
   const [health, setHealth] = useState(null);
 
+  // Dynamic Country / Plans / CMS from backend
+  const [countries, setCountries] = useState([]);
+  const [selectedCountry, setSelectedCountry] = useState('BJ');
+  const [plans, setPlans] = useState([]);
+  const [plansLoading, setPlansLoading] = useState(true);
+  const [cmsSections, setCmsSections] = useState({});
+
+  const cms = (section, key, fallback) => {
+    const val = cmsSections?.[section]?.[key]?.[language];
+    return val && val.trim() ? val : fallback;
+  };
+
   const [contactForm, setContactForm] = useState({
     name: '',
     email: '',
@@ -50,20 +64,46 @@ export default function LandingPage({ onGoToLogin, onGoToRegister, onGoToQuickTe
   });
   const [contactSubmitting, setContactSubmitting] = useState(false);
   const [contactSent, setContactSent] = useState(false);
+  const [contactError, setContactError] = useState('');
 
-  const handleContactSubmit = (e) => {
+  const handleContactSubmit = async (e) => {
     e.preventDefault();
     if (!contactForm.email || !contactForm.name) return;
     setContactSubmitting(true);
-    setTimeout(() => {
-      setContactSubmitting(false);
+    setContactError('');
+    try {
+      await publicApi.submitContact(contactForm);
       setContactSent(true);
-    }, 600);
+      setContactForm({ name: '', email: '', company: '', volume: 'opt1', message: '' });
+    } catch (err) {
+      setContactError(err.message || "Erreur lors de l'envoi.");
+    } finally {
+      setContactSubmitting(false);
+    }
   };
 
   useEffect(() => {
     api.getHealth().then(setHealth).catch(() => setHealth(null));
+    publicApi.getCountries().then((res) => setCountries(res?.countries || [])).catch(() => {});
+    publicApi.getLandingCms().then((res) => setCmsSections(res?.sections || {})).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    setPlansLoading(true);
+    publicApi
+      .getPlans(selectedCountry)
+      .then((res) => {
+        if (active) setPlans(res?.plans || []);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setPlansLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedCountry]);
 
   const handleCopyCmd = (text) => {
     navigator.clipboard.writeText(text);
@@ -214,20 +254,20 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
             {/* Pill Badge */}
             <div className="inline-flex items-center space-x-2 px-3 py-1.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-semibold shadow-sm">
               <Sparkles className="h-3.5 w-3.5 text-indigo-500 animate-pulse" />
-              <span>{t('landing.hero_badge', "Moteur d'Intelligence Décisionnelle & Causale")}</span>
+              <span>{cms('hero', 'badge', t('landing.hero_badge', "Moteur d'Intelligence Décisionnelle & Causale"))}</span>
             </div>
 
             {/* Main Headline */}
             <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight text-slate-900 dark:text-white leading-[1.15]">
-              {t('landing.hero_title_1', 'Transformez vos données en')}{' '}
+              {cms('hero', 'title_1', t('landing.hero_title_1', 'Transformez vos données en'))}{' '}
               <span className="bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 bg-clip-text text-transparent">
-                {t('landing.hero_title_2', 'décisions stratégiques')}
+                {cms('hero', 'title_2', t('landing.hero_title_2', 'décisions stratégiques'))}
               </span>
             </h1>
 
             {/* Subtitle */}
             <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed font-normal max-w-2xl mx-auto">
-              {t('landing.hero_subtitle', "Plateforme universelle d'analyses statistiques automatisées, détection de signaux faibles et explications causales par IA. Intégrez la décision intelligente en 1 appel API.")}
+              {cms('hero', 'subtitle', t('landing.hero_subtitle', "Plateforme universelle d'analyses statistiques automatisées, détection de signaux faibles et explications causales par IA. Intégrez la décision intelligente en 1 appel API."))}
             </p>
 
             {/* CTAs */}
@@ -577,14 +617,29 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
               OFFRES & FORFAITS
             </h2>
             <h3 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-              {t('landing.pricing_title', 'Des tarifs transparents pour chaque étape de croissance')}
+              {cms('pricing', 'title', t('landing.pricing_title', 'Des tarifs transparents pour chaque étape de croissance'))}
             </h3>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              {t('landing.pricing_subtitle', 'Commencez gratuitement, passez à l\'échelle quand vous êtes prêt. Tous les forfaits incluent le moteur de calcul et l\'IA.')}
+              {cms('pricing', 'subtitle', t('landing.pricing_subtitle', 'Commencez gratuitement, passez à l\'échelle quand vous êtes prêt. Tous les forfaits incluent le moteur de calcul et l\'IA.'))}
             </p>
 
-            {/* Toggle Monthly / Yearly */}
-            <div className="pt-4 flex items-center justify-center">
+            {/* Controls: Country/Currency Selector + Toggle Monthly / Yearly */}
+            <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
+              {countries.length > 0 && (
+                <select
+                  value={selectedCountry}
+                  onChange={(e) => setSelectedCountry(e.target.value)}
+                  aria-label="Pays et devise"
+                  className="px-3.5 py-2 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  {countries.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {language === 'en' ? c.name_en : c.name_fr} ({c.currency})
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <div className="p-1 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 inline-flex items-center space-x-1">
                 <button
                   onClick={() => setBillingCycle('monthly')}
@@ -613,143 +668,96 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
             </div>
           </div>
 
-          {/* Pricing Cards Grid (4 Offres : Gratuit, Starter, Entreprise, Sur-Mesure) */}
+          {/* Pricing Cards Grid (Plans dynamiques depuis la BDD + Sur-Mesure) */}
           <div className="mt-14 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {/* Free Plan */}
-            <div className="rounded-3xl p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between shadow-sm">
-              <div>
-                <span className="text-sm font-bold text-slate-900 dark:text-white">Gratuit / Trial</span>
-                <p className="text-[11px] text-slate-500 mt-1">Pour tester et prototyper sans engagement</p>
-                <div className="mt-4 flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold text-slate-900 dark:text-white font-mono">0 €</span>
-                  <span className="text-xs text-slate-400">/ mois</span>
-                </div>
+            {plansLoading && plans.length === 0 ? (
+              [1, 2, 3].map((idx) => (
+                <div key={idx} className="rounded-3xl p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 animate-pulse h-96" />
+              ))
+            ) : (
+              plans.map((p) => {
+                const price = billingCycle === 'yearly' ? p.yearly_price : p.monthly_price;
+                const featured = Boolean(p.is_featured);
+                return (
+                  <div
+                    key={p.slug}
+                    className={`rounded-3xl p-6 bg-white dark:bg-slate-900 flex flex-col justify-between relative ${
+                      featured
+                        ? 'border-2 border-indigo-600 dark:border-indigo-500 shadow-xl shadow-indigo-600/10'
+                        : 'border border-slate-200 dark:border-slate-800 shadow-sm'
+                    }`}
+                  >
+                    {featured && (
+                      <span className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-indigo-600 text-white shadow-md">
+                        {t('landing.pricing_popular', 'Le Plus Populaire')}
+                      </span>
+                    )}
 
-                <div className="mt-6 space-y-2.5 text-xs text-slate-600 dark:text-slate-300 border-t border-slate-100 dark:border-slate-800 pt-4">
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                    <span><strong>100 requêtes</strong> / mois</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                    <span>1 Application connectée</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                    <span>1 Utilisateur</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                    <span>Historique 7 jours</span>
-                  </div>
-                </div>
-              </div>
+                    <div>
+                      <span className="text-sm font-bold text-slate-900 dark:text-white">
+                        {language === 'en' ? p.name_en : p.name_fr}
+                      </span>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        {language === 'en' ? p.description_en : p.description_fr}
+                      </p>
+                      <div className="mt-4 flex items-baseline gap-1">
+                        <span className="text-3xl font-extrabold text-slate-900 dark:text-white font-mono">
+                          {formatMoney(price, p.currency, p.currency_symbol, p.currency_decimals, language)}
+                        </span>
+                        <span className="text-xs text-slate-400">/ {language === 'en' ? 'mo' : 'mois'}</span>
+                      </div>
+                      {!p.is_free && (
+                        <span className={`text-[11px] font-medium ${featured ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}>
+                          {billingCycle === 'yearly'
+                            ? `${formatMoney(price * 12, p.currency, p.currency_symbol, p.currency_decimals, language)} ${language === 'en' ? 'billed yearly' : 'facturés par an'}`
+                            : language === 'en' ? 'Cancel anytime' : 'Sans engagement'}
+                        </span>
+                      )}
 
-              <button
-                onClick={() => onGoToRegister && onGoToRegister('free')}
-                className="mt-8 w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-indigo-500 font-bold text-xs text-slate-800 dark:text-slate-200 transition-colors"
-              >
-                {t('landing.pricing_cta_free', 'Démarrer Sans Frais')}
-              </button>
-            </div>
+                      <div className="mt-6 space-y-2.5 text-xs text-slate-600 dark:text-slate-300 border-t border-slate-100 dark:border-slate-800 pt-4">
+                        <div className="flex items-center gap-2">
+                          <Check className={`h-4 w-4 shrink-0 ${featured ? 'text-indigo-600 dark:text-indigo-400' : 'text-emerald-500'}`} />
+                          <span>
+                            <strong>{p.max_requests < 0 ? '∞' : p.max_requests} {language === 'en' ? 'requests' : 'requêtes'}</strong> / {language === 'en' ? 'mo' : 'mois'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Check className={`h-4 w-4 shrink-0 ${featured ? 'text-indigo-600 dark:text-indigo-400' : 'text-emerald-500'}`} />
+                          <span>{p.max_apps < 0 ? '∞' : p.max_apps} {language === 'en' ? 'Connected App(s)' : 'Application(s) connectée(s)'}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Check className={`h-4 w-4 shrink-0 ${featured ? 'text-indigo-600 dark:text-indigo-400' : 'text-emerald-500'}`} />
+                          <span>{p.max_members < 0 ? '∞' : p.max_members} {language === 'en' ? 'Team Member(s)' : 'Collaborateur(s)'}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Check className={`h-4 w-4 shrink-0 ${featured ? 'text-indigo-600 dark:text-indigo-400' : 'text-emerald-500'}`} />
+                          <span>{language === 'en' ? 'History' : 'Historique'} {p.history_days < 0 ? '∞' : `${p.history_days} ${language === 'en' ? 'days' : 'jours'}`}</span>
+                        </div>
+                        {p.ai_enabled && (
+                          <div className="flex items-center gap-2">
+                            <Check className={`h-4 w-4 shrink-0 ${featured ? 'text-indigo-600 dark:text-indigo-400' : 'text-emerald-500'}`} />
+                            <span>{language === 'en' ? 'AI Insights & Causal Engine' : 'Avis IA & Analyses causales'}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
 
-            {/* Starter Plan (Featured) */}
-            <div className="rounded-3xl p-6 bg-white dark:bg-slate-900 border-2 border-indigo-600 dark:border-indigo-500 flex flex-col justify-between shadow-xl shadow-indigo-600/10 relative">
-              <span className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-indigo-600 text-white shadow-md">
-                Le Plus Populaire
-              </span>
-
-              <div>
-                <span className="text-sm font-bold text-slate-900 dark:text-white">Starter PME</span>
-                <p className="text-[11px] text-slate-500 mt-1">Pour les petites équipes et applications en croissance</p>
-                <div className="mt-4 flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold text-slate-900 dark:text-white font-mono">
-                    {billingCycle === 'yearly' ? '24 €' : '29 €'}
-                  </span>
-                  <span className="text-xs text-slate-400">/ mois</span>
-                </div>
-                <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium">
-                  {billingCycle === 'yearly' ? '290 € facturés par an' : 'Sans engagement'}
-                </span>
-
-                <div className="mt-6 space-y-2.5 text-xs text-slate-600 dark:text-slate-300 border-t border-slate-100 dark:border-slate-800 pt-4">
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    <span><strong>3 000 requêtes</strong> / mois</span>
+                    <button
+                      onClick={() => onGoToRegister && onGoToRegister(p.slug, billingCycle)}
+                      className={`mt-8 w-full py-2.5 rounded-xl font-bold text-xs transition-colors ${
+                        featured
+                          ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30'
+                          : 'border border-slate-200 dark:border-slate-700 hover:border-indigo-500 text-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      {p.is_free
+                        ? t('landing.pricing_cta_free', 'Démarrer Sans Frais')
+                        : t('landing.pricing_cta_paid', 'Choisir ce Plan')}
+                    </button>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    <span>Jusqu'à 3 Applications</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    <span>Jusqu'à 5 Développeurs</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    <span>Historique 90 jours</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    <span>Avis IA & Analyses causales</span>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                onClick={() => onGoToRegister && onGoToRegister('starter')}
-                className="mt-8 w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 font-bold text-xs text-white shadow-md shadow-indigo-600/30 transition-colors"
-              >
-                {t('landing.pricing_cta_paid', 'Choisir ce Plan')}
-              </button>
-            </div>
-
-            {/* Enterprise Plan */}
-            <div className="rounded-3xl p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between shadow-sm">
-              <div>
-                <span className="text-sm font-bold text-slate-900 dark:text-white">Entreprise</span>
-                <p className="text-[11px] text-slate-500 mt-1">Pour les plateformes SaaS et entreprises établies</p>
-                <div className="mt-4 flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold text-slate-900 dark:text-white font-mono">
-                    {billingCycle === 'yearly' ? '82 €' : '99 €'}
-                  </span>
-                  <span className="text-xs text-slate-400">/ mois</span>
-                </div>
-                <span className="text-[11px] text-slate-400 font-medium">
-                  {billingCycle === 'yearly' ? '990 € facturés par an' : 'Sans engagement'}
-                </span>
-
-                <div className="mt-6 space-y-2.5 text-xs text-slate-600 dark:text-slate-300 border-t border-slate-100 dark:border-slate-800 pt-4">
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                    <span><strong>25 000 requêtes</strong> / mois</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                    <span>Jusqu'à 10 Applications</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                    <span>Jusqu'à 20 Développeurs</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                    <span>Historique 1 an</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                    <span>Support dédié par email & chat</span>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                onClick={() => onGoToRegister && onGoToRegister('enterprise')}
-                className="mt-8 w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-indigo-500 font-bold text-xs text-slate-800 dark:text-slate-200 transition-colors"
-              >
-                {t('landing.pricing_cta_paid', 'Choisir ce Plan')}
-              </button>
-            </div>
+                );
+              })
+            )}
 
             {/* Custom / Sur-Mesure Plan */}
             <div className="rounded-3xl p-6 bg-slate-900 border border-slate-800 text-white flex flex-col justify-between shadow-xl">
@@ -866,15 +874,15 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
             <div className="absolute top-0 right-0 -translate-y-1/2 translate-x-1/2 w-96 h-96 bg-indigo-500/20 blur-[100px] rounded-full pointer-events-none" />
 
             <h3 className="text-2xl sm:text-3xl font-black tracking-tight">
-              {t('landing.cta_banner_title', 'Prêt à transformer vos données en leviers de croissance ?')}
+              {cms('cta_final', 'title', t('landing.cta_banner_title', 'Prêt à transformer vos données en leviers de croissance ?'))}
             </h3>
             <p className="text-sm text-slate-300 max-w-xl mx-auto mt-3">
-              {t('landing.cta_banner_subtitle', 'Créez votre compte en 1 minute ou testez directement avec vos fichiers sans inscription.')}
+              {cms('cta_final', 'subtitle', t('landing.cta_banner_subtitle', 'Créez votre compte en 1 minute ou testez directement avec vos fichiers sans inscription.'))}
             </p>
 
             <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
               <button
-                onClick={() => onGoToRegister && onGoToRegister('free')}
+                onClick={() => onGoToRegister && onGoToRegister('')}
                 className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-lg shadow-indigo-600/40 transition-all hover:scale-105"
               >
                 {t('landing.cta_banner_btn', 'Créer mon Espace Entreprise')}
@@ -926,6 +934,11 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
               </div>
             ) : (
               <form onSubmit={handleContactSubmit} className="space-y-5">
+                {contactError && (
+                  <div className="p-3 rounded-xl bg-red-500/20 border border-red-500/40 text-red-200 text-xs">
+                    {contactError}
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">

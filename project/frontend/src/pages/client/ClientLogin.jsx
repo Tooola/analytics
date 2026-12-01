@@ -1,20 +1,12 @@
 import React, { useState } from 'react';
 import { Activity, Eye, EyeOff, ArrowLeft, Lock, Mail } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { useTheme } from '../../context/ThemeContext';
+import { clientApi } from '../../portals/client/clientApi';
+import { useClientAuth } from '../../portals/client/ClientAuthContext';
 
-/**
- * ClientLogin — Page de connexion de l'espace client (organisations abonnées).
- * Distincte du Login Master Admin. JWT retourné = oak_client_token.
- *
- * Props:
- *   onBackToLanding  () => void   — retour à la landing page
- *   onGoToRegister   () => void   — vers page d'inscription
- *   onLoginSuccess   (token, org) => void — callback après connexion réussie
- */
-export default function ClientLogin({ onBackToLanding, onGoToRegister, onLoginSuccess }) {
-  const { t } = useLanguage();
-  const { theme } = useTheme();
+export default function ClientLogin({ onBackToLanding, onGoToRegister, onLoginSuccess, onRequiresOtp }) {
+  const { language, t } = useLanguage();
+  const { applyAuthData } = useClientAuth();
 
   const [form, setForm] = useState({ email: '', password: '' });
   const [showPwd, setShowPwd] = useState(false);
@@ -30,23 +22,17 @@ export default function ClientLogin({ onBackToLanding, onGoToRegister, onLoginSu
     }
     setLoading(true);
     try {
-      const res = await fetch('/api/v1/client/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: form.email, password: form.password }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        if (res.status === 401) setError(t('client_login.err_unauthorized', 'Email ou mot de passe incorrect.'));
-        else if (res.status === 429) setError(t('client_login.err_rate_limit', 'Trop de tentatives. Réessayez dans quelques minutes.'));
-        else setError(data.detail || t('client_login.err_generic', 'Erreur de connexion.'));
-      } else {
-        // Stocker le token client (séparé du master)
-        localStorage.setItem('oak_client_token', data.access_token);
-        if (onLoginSuccess) onLoginSuccess(data.access_token, data.org);
+      const data = await clientApi.login(form.email.trim().toLowerCase(), form.password, language);
+      if (data.requires_otp) {
+        if (onRequiresOtp) onRequiresOtp(data.email, data);
+        return;
       }
-    } catch {
-      setError(t('client_login.err_network', 'Impossible de joindre le serveur.'));
+      applyAuthData(data);
+      if (onLoginSuccess) onLoginSuccess(data);
+    } catch (err) {
+      if (err.status === 401) setError(t('client_login.err_unauthorized', 'Email ou mot de passe incorrect.'));
+      else if (err.status === 429) setError(t('client_login.err_rate_limit', 'Trop de tentatives. Réessayez dans quelques minutes.'));
+      else setError(err.message || t('client_login.err_generic', 'Erreur de connexion.'));
     } finally {
       setLoading(false);
     }

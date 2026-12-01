@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import smtplib
 import ssl
+import threading
 from email.message import EmailMessage
 
 from sqlalchemy.orm import Session
@@ -94,25 +95,32 @@ def send_email(
     if html_body:
         msg.add_alternative(html_body, subtype="html")
 
-    try:
-        if port == 465:
-            context = ssl.create_default_context()
-            with smtplib.SMTP_SSL(host, port, timeout=6, context=context) as server:
-                if user and password:
-                    server.login(user, password)
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(host, port, timeout=6) as server:
-                if use_tls:
-                    server.starttls(context=ssl.create_default_context())
-                if user and password:
-                    server.login(user, password)
-                server.send_message(msg)
-        logger.info("SMTP email sent to %s via %s:%d", to_email, host, port)
-        return {"sent_smtp": True, "console_logged": bool(console_fallback or is_dev)}
-    except Exception as exc:
-        logger.warning("SMTP send failed for %s (%s). Console fallback active=%s", to_email, exc, console_fallback or is_dev)
-        return {"sent_smtp": False, "console_logged": bool(console_fallback or is_dev), "error": str(exc)}
+    def _deliver_smtp() -> None:
+        try:
+            if port == 465:
+                context = ssl.create_default_context()
+                with smtplib.SMTP_SSL(host, port, timeout=10, context=context) as server:
+                    if user and password:
+                        server.login(user, password)
+                    server.send_message(msg)
+            else:
+                with smtplib.SMTP(host, port, timeout=10) as server:
+                    if use_tls:
+                        server.starttls(context=ssl.create_default_context())
+                    if user and password:
+                        server.login(user, password)
+                    server.send_message(msg)
+            logger.info("SMTP email sent to %s via %s:%d", to_email, host, port)
+        except Exception as exc:
+            logger.warning(
+                "SMTP send failed for %s (%s). Console fallback active=%s",
+                to_email,
+                exc,
+                console_fallback or is_dev,
+            )
+
+    threading.Thread(target=_deliver_smtp, daemon=True).start()
+    return {"sent_smtp": "queued", "console_logged": bool(console_fallback or is_dev)}
 
 
 def send_otp_email(

@@ -232,7 +232,35 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict[str, 
 
     if existing_member and not existing_member.email_verified:
         org = db.get(Organization, existing_member.org_id)
-        if org:
+        if org is None:
+            slug = _make_unique_slug(db, _slugify(body.org_name))
+            org = Organization(
+                name=body.org_name.strip(),
+                slug=slug,
+                org_type=body.org_type.strip(),
+                country=country_info.code,
+                state_region=(body.state_region or "").strip() or None,
+                city=(body.city or "").strip() or None,
+                phone=body.phone.strip(),
+                currency=country_info.currency,
+                plan_id=free_plan.id,
+                billing_cycle="monthly",
+                intended_plan_slug=intended_slug,
+                intended_billing_cycle=intended_cycle,
+                status=OrgStatus.pending_verification,
+                onboarding_completed=False,
+                onboarding_step=3,
+                max_requests=free_plan.max_requests,
+                max_apps=free_plan.max_apps,
+                max_members=free_plan.max_members,
+                history_days=free_plan.history_days,
+                requests_this_month=0,
+                billing_month=datetime.now(timezone.utc).strftime("%Y-%m"),
+            )
+            db.add(org)
+            db.flush()
+            existing_member.org_id = org.id
+        else:
             org.name = body.org_name.strip()
             org.slug = _make_unique_slug(db, _slugify(body.org_name), ignore_org_id=org.id)
             org.org_type = body.org_type.strip()
@@ -249,6 +277,7 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict[str, 
         existing_member.full_name = full_name
         existing_member.password_hash = hash_password(body.password)
         db.commit()
+        db.refresh(org)
         member = existing_member
     else:
         slug = _make_unique_slug(db, _slugify(body.org_name))

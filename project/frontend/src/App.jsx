@@ -17,7 +17,10 @@ import AppsManager from './pages/AppsManager';
 import UsersManager from './pages/UsersManager';
 import Login from './pages/Login';
 import ClientLogin from './pages/client/ClientLogin';
-import ClientRegister from './pages/client/ClientRegister';
+import ClientRegisterWizard from './portals/client/pages/ClientRegisterWizard';
+import ClientOnboardingWizard from './portals/client/pages/ClientOnboardingWizard';
+import ClientPortalShell from './portals/client/ClientPortalShell';
+import { ClientAuthProvider, useClientAuth } from './portals/client/ClientAuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
 import { api, getAuthToken, clearAuthToken } from './api/client';
@@ -65,11 +68,38 @@ function MasterDashboardShell({ user, onLogout, onGoToLanding }) {
   );
 }
 
+function ClientPortalGuard({ children }) {
+  const { token, org, member, loading } = useClientAuth();
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-xs text-slate-400">
+        Chargement de votre espace...
+      </div>
+    );
+  }
+  if (!token) return <Navigate to="/app/login" replace />;
+  if (member && !member.email_verified) return <Navigate to="/app/verify-otp" replace />;
+  if (org && !org.onboarding_completed) return <Navigate to="/app/onboarding" replace />;
+  return children;
+}
+
+function ClientOnboardingGuard({ children }) {
+  const { token, org, member, loading } = useClientAuth();
+  if (loading) return null;
+  if (!token) return <Navigate to="/app/login" replace />;
+  if (member && !member.email_verified) return <Navigate to="/app/verify-otp" replace />;
+  if (org && org.onboarding_completed) return <Navigate to="/app" replace />;
+  return children;
+}
+
 function AppRoutes() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { token: clientToken, org: clientOrg } = useClientAuth();
+
   const [masterAuthed, setMasterAuthed] = useState(() => !!getAuthToken());
   const [masterUser, setMasterUser] = useState(null);
+  const [pendingOtpEmail, setPendingOtpEmail] = useState('');
 
   useEffect(() => {
     const onUnauthorized = () => {
@@ -136,6 +166,7 @@ function AppRoutes() {
                 navigate(`/app/register?plan=${encodeURIComponent(plan)}&cycle=${encodeURIComponent(cycle)}`);
               } else {
                 sessionStorage.removeItem('oak_intended_plan');
+                sessionStorage.removeItem('oak_intended_cycle');
                 navigate('/app/register');
               }
             }}
@@ -156,27 +187,82 @@ function AppRoutes() {
         }
       />
 
-      {/* PORTAIL 2 — CLIENT AUTH & ONBOARDING (Lot 3 enrichira ces pages) */}
+      {/* PORTAIL 2 — CLIENT AUTH, OTP, ONBOARDING & PORTAL */}
       <Route
         path="/app/login"
         element={
-          <ClientLogin
-            onBackToLanding={() => navigate('/')}
-            onGoToRegister={() => navigate('/app/register')}
-            onLoginSuccess={() => navigate('/app')}
-          />
+          clientToken && clientOrg?.onboarding_completed ? (
+            <Navigate to="/app" replace />
+          ) : (
+            <ClientLogin
+              onBackToLanding={() => navigate('/')}
+              onGoToRegister={() => navigate('/app/register')}
+              onRequiresOtp={(email) => {
+                setPendingOtpEmail(email);
+                navigate('/app/verify-otp');
+              }}
+              onLoginSuccess={(data) => {
+                if (data?.org?.onboarding_completed) navigate('/app', { replace: true });
+                else navigate('/app/onboarding', { replace: true });
+              }}
+            />
+          )
         }
       />
+
       <Route
         path="/app/register"
         element={
-          <ClientRegister
+          <ClientRegisterWizard
+            initialStep={1}
+            defaultPlan={queryPlan}
+            defaultCycle={queryCycle}
             onBackToLanding={() => navigate('/')}
             onGoToLogin={() => navigate('/app/login')}
-            defaultPlan={queryPlan || 'free'}
-            defaultCycle={queryCycle}
-            onRegisterSuccess={() => navigate('/app')}
+            onVerifiedNavigate={(data) => {
+              if (data?.org?.onboarding_completed) navigate('/app', { replace: true });
+              else navigate('/app/onboarding', { replace: true });
+            }}
           />
+        }
+      />
+
+      <Route
+        path="/app/verify-otp"
+        element={
+          <ClientRegisterWizard
+            initialStep={3}
+            initialOtpEmail={pendingOtpEmail}
+            defaultPlan={queryPlan}
+            defaultCycle={queryCycle}
+            onBackToLanding={() => navigate('/')}
+            onGoToLogin={() => navigate('/app/login')}
+            onVerifiedNavigate={(data) => {
+              if (data?.org?.onboarding_completed) navigate('/app', { replace: true });
+              else navigate('/app/onboarding', { replace: true });
+            }}
+          />
+        }
+      />
+
+      <Route
+        path="/app/onboarding"
+        element={
+          <ClientOnboardingGuard>
+            <ClientOnboardingWizard
+              onBackToLanding={() => navigate('/')}
+              onCompleted={() => navigate('/app', { replace: true })}
+            />
+          </ClientOnboardingGuard>
+        }
+      />
+
+      <Route
+        path="/app/*"
+        element={
+          <ClientPortalGuard>
+            <ClientPortalShell onBackToLanding={() => navigate('/')} />
+          </ClientPortalGuard>
         }
       />
 
@@ -219,9 +305,11 @@ export default function App() {
   return (
     <ThemeProvider>
       <LanguageProvider>
-        <BrowserRouter>
-          <AppRoutes />
-        </BrowserRouter>
+        <ClientAuthProvider>
+          <BrowserRouter>
+            <AppRoutes />
+          </BrowserRouter>
+        </ClientAuthProvider>
       </LanguageProvider>
     </ThemeProvider>
   );
