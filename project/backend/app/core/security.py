@@ -10,6 +10,7 @@ short-lived JWT bearer tokens — see the bottom of this module.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import secrets
 import string
@@ -17,6 +18,7 @@ from datetime import datetime, timezone
 
 import bcrypt
 import jwt
+from cryptography.fernet import Fernet, InvalidToken
 
 from app.core.config import settings
 
@@ -71,67 +73,99 @@ def verify_password(raw_password: str, password_hash: str) -> bool:
         return False
 
 
-def create_dashboard_token(user_id: str, username: str) -> tuple[str, int]:
-    """Create a signed dashboard JWT (HS256). Returns (token, ttl_seconds).
+def _master_jwt_secret() -> str:
+    return settings.master_jwt_secret or settings.api_key_hash_secret
 
-    Signed with the deployment secret (same one as API key hashing): no
-    extra env var to manage — and production already refuses to boot
-    without it.
-    """
+
+def _client_jwt_secret() -> str:
+    return settings.client_jwt_secret or f"{settings.api_key_hash_secret}:client-portal"
+
+
+def _fernet() -> Fernet:
+    raw_key = settings.settings_encryption_key or settings.api_key_hash_secret
+    digest = hashlib.sha256(raw_key.encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_secret(plaintext: str) -> str:
+    """Encrypt a platform setting secret at rest using Fernet (AES-128-CBC + HMAC)."""
+    if not plaintext:
+        return ""
+    return _fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_secret(ciphertext: str) -> str:
+    """Decrypt a stored platform secret; returns plaintext or empty string on invalid token."""
+    if not ciphertext:
+        return ""
+    try:
+        return _fernet().decrypt(ciphertext.encode("utf-8")).decode("utf-8")
+    except InvalidToken:
+        return ciphertext
+
+
+def create_dashboard_token(user_id: str, username: str) -> tuple[str, int]:
+    """Create a signed master/dashboard JWT (HS256). Returns (token, ttl_seconds)."""
     now = datetime.now(timezone.utc)
     ttl_seconds = settings.dashboard_token_expire_minutes * 60
     payload = {
         "sub": user_id,
         "username": username,
         "type": "dashboard",
+        "portal": "master",
         "iat": int(now.timestamp()),
         "exp": int(now.timestamp()) + ttl_seconds,
     }
-    token = jwt.encode(payload, settings.api_key_hash_secret, algorithm="HS256")
+    token = jwt.encode(payload, _master_jwt_secret(), algorithm="HS256")
     return token, ttl_seconds
 
 
 def decode_dashboard_token(token: str) -> dict:
-    """Decode and validate a dashboard JWT.
+    """Decode and validate a master/dashboard JWT.
 
-    Raises ``jwt.PyJWTError`` (incl. expiry) on any problem — callers
-    translate that into a 401.
+    Raises ``jwt.PyJWTError`` (incl. expiry) on any problem.
     """
-    return jwt.decode(token, settings.api_key_hash_secret, algorithms=["HS256"])
+    return jwt.decode(token, _master_jwt_secret(), algorithms=["HS256"])
 
 
 # ---------------------------------------------------------------------------
-# Client (organisation) JWT — completely separate from the dashboard token
+# Client (organisation) JWT — completely separate secret & type from master
 # ---------------------------------------------------------------------------
 
-def create_client_token(member_id: str, org_id: str, email: str, role: str) -> tuple[str, int]:
-    """Create a signed client JWT for an org member. Returns (token, ttl_seconds).
-
-    Payload type is 'client' — decodable but NOT interchangeable with
-    the 'dashboard' type. Guards everywhere check the `type` claim.
-    """
+def create_client_token(
+    member_id: str,
+    org_id: str,
+    email: str,
+    role: str,
+    *,
+    email_verified: bool = True,
+    onboarding_completed: bool = False,
+    impersonated: bool = False,
+    ttl_override_seconds: int | None = None,
+) -> tuple[str, int]:
+    """Create a signed client JWT for an org member. Returns (token, ttl_seconds)."""
     now = datetime.now(timezone.utc)
-    ttl_seconds = settings.dashboard_token_expire_minutes * 60  # reuse TTL setting
+    ttl_seconds = ttl_override_seconds or (settings.dashboard_token_expire_minutes * 60)
     payload = {
         "sub": member_id,
         "org_id": org_id,
         "email": email,
         "role": role,
+        "email_verified": email_verified,
+        "onboarding_completed": onboarding_completed,
+        "impersonated": impersonated,
         "type": "client",
+        "portal": "client",
         "iat": int(now.timestamp()),
         "exp": int(now.timestamp()) + ttl_seconds,
     }
-    token = jwt.encode(payload, settings.api_key_hash_secret, algorithm="HS256")
+    token = jwt.encode(payload, _client_jwt_secret(), algorithm="HS256")
     return token, ttl_seconds
 
 
 def decode_client_token(token: str) -> dict:
-    """Decode and validate a client JWT.
-
-    Raises ``jwt.PyJWTError`` on any problem.
-    Callers must also verify payload['type'] == 'client'.
-    """
-    payload = jwt.decode(token, settings.api_key_hash_secret, algorithms=["HS256"])
+    """Decode and validate a client JWT. Raises ``jwt.PyJWTError`` on any problem."""
+    payload = jwt.decode(token, _client_jwt_secret(), algorithms=["HS256"])
     if payload.get("type") != "client":
         raise jwt.InvalidTokenError("Token type mismatch: expected 'client'")
     return payload

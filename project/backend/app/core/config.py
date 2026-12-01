@@ -80,6 +80,32 @@ class Settings(BaseSettings):
     dashboard_port: int = 8501
     api_base_url: str = "http://localhost:8000"
 
+    # SaaS Multi-tenant JWT & Settings Encryption
+    master_jwt_secret: str | None = None
+    client_jwt_secret: str | None = None
+    settings_encryption_key: str | None = None
+
+    # Email / SMTP (Brevo default — overridable via Master Admin platform_settings)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "support@civictinz.com"
+    smtp_from_name: str = "Open Analytics AI"
+    smtp_use_tls: bool = True
+    smtp_console_fallback: bool = True
+
+    # Payment Providers (overridable via Master Admin platform_settings)
+    paypal_enabled: bool = True
+    paypal_client_id: str = ""
+    paypal_secret: str = ""
+    paypal_mode: str = "sandbox"
+    pawapay_enabled: bool = True
+    pawapay_api_url: str = ""
+    pawapay_api_key: str = ""
+    pawapay_webhook_secret: str = ""
+    sandbox_checkout_enabled: bool = True
+
     from pydantic import model_validator
 
     @model_validator(mode="after")

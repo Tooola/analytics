@@ -1,0 +1,76 @@
+"""Idempotent additive schema migrations for existing SQLite/PostgreSQL databases.
+
+Preserves all legacy tables (`applications`, `datasets`, `dataset_fields`,
+`analysis_runs`, `insights`, `users`) and safely upgrades empty stub SaaS
+tables or adds missing nullable columns.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import Engine, inspect, text
+
+from app.core.database import Base
+from app.core.logging import get_logger
+
+logger = get_logger("migrations")
+
+
+def _get_columns(engine: Engine, table_name: str) -> set[str]:
+    inspector = inspect(engine)
+    if not inspector.has_table(table_name):
+        return set()
+    return {col["name"] for col in inspector.get_columns(table_name)}
+
+
+def _table_row_count(engine: Engine, table_name: str) -> int:
+    inspector = inspect(engine)
+    if not inspector.has_table(table_name):
+        return 0
+    with engine.connect() as conn:
+        res = conn.execute(text(f"SELECT COUNT(*) FROM {table_name}"))  # noqa: S608
+        return int(res.scalar() or 0)
+
+
+def ensure_saas_schema(engine: Engine) -> None:
+    """Ensure legacy tables have multi-tenant link columns and v4 SaaS schema is active."""
+    # 1. Additive link columns on existing tables (zero data loss)
+    for table in ("applications", "analysis_runs"):
+        cols = _get_columns(engine, table)
+        if cols and "organization_id" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN organization_id VARCHAR(36)"))
+            logger.info("Added column organization_id to %s", table)
+
+    # 2. Upgrade v1 stub SaaS tables if they lack v4 columns AND have no tenant data yet
+    plan_cols = _get_columns(engine, "plans")
+    org_cols = _get_columns(engine, "organizations")
+    member_cols = _get_columns(engine, "org_members")
+
+    needs_v4_rebuild = (
+        (plan_cols and "monthly_price_usd" not in plan_cols)
+        or (org_cols and "onboarding_completed" not in org_cols)
+        or (member_cols and "email_verified" not in member_cols)
+    )
+
+    if needs_v4_rebuild:
+        org_count = _table_row_count(engine, "organizations")
+        if org_count == 0:
+            logger.info("Rebuilding empty v1 SaaS stub tables to v4 schema...")
+            with engine.begin() as conn:
+                for tbl in (
+                    "org_invitations",
+                    "org_usage",
+                    "org_members",
+                    "organizations",
+                    "plans",
+                ):
+                    if inspect(engine).has_table(tbl):
+                        conn.execute(text(f"DROP TABLE {tbl}"))
+        else:
+            logger.warning(
+                "SaaS tables contain %d organizations; skipping automatic drop/rebuild.",
+                org_count,
+            )
+
+    # 3. Create any missing tables cleanly
+    Base.metadata.create_all(bind=engine)

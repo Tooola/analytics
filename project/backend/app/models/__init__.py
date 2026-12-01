@@ -92,6 +92,7 @@ class Application(Base):
         nullable=False,
     )
     api_key_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    organization_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
@@ -174,6 +175,7 @@ class AnalysisRun(Base):
     result: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON blob
     ai_interpretation: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON blob
     operator_username: Mapped[str | None] = mapped_column(String(100), nullable=True)  # Admin or API key identity
+    organization_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -237,130 +239,25 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
-# ---------------------------------------------------------------------------
-# Multi-tenant SaaS models (Phase 2A)
-# ---------------------------------------------------------------------------
-
-class PlanTier(str, enum.Enum):
-    free = "free"
-    starter = "starter"
-    enterprise = "enterprise"
-    custom = "custom"       # VIP / Sur-Mesure — back-office only
-
-
-class OrgStatus(str, enum.Enum):
-    trial = "trial"
-    active = "active"
-    suspended = "suspended"
-    cancelled = "cancelled"
-
-
-class OrgMemberRole(str, enum.Enum):
-    owner = "owner"
-    admin = "admin"
-    developer = "developer"
-    viewer = "viewer"
-
-
-class Plan(Base):
-    """Catalogue des plans tarifaires (géré depuis le Master Admin)."""
-
-    __tablename__ = "plans"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    slug: Mapped[str] = mapped_column(String(50), unique=True, nullable=False, index=True)
-    name: Mapped[str] = mapped_column(String(100), nullable=False)
-    tier: Mapped[PlanTier] = mapped_column(SAEnum(PlanTier, native_enum=False), nullable=False)
-    price_monthly: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
-    price_yearly: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
-    max_requests: Mapped[int] = mapped_column(Integer, default=500, nullable=False)
-    max_apps: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    max_members: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    history_days: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
-    ai_enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
-    is_public: Mapped[bool] = mapped_column(default=True, nullable=False)  # False = VIP back-office only
-    is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
-
-    organizations: Mapped[list["Organization"]] = relationship(back_populates="plan")
-
-
-class Organization(Base):
-    """Organisation cliente (tenant isolé)."""
-
-    __tablename__ = "organizations"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
-    slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
-    plan_id: Mapped[str] = mapped_column(ForeignKey("plans.id"), nullable=False)
-    status: Mapped[OrgStatus] = mapped_column(SAEnum(OrgStatus, native_enum=False), default=OrgStatus.trial, nullable=False)
-    trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Compteur de consommation mensuelle (1 analyse = 1 requête, avec ou sans IA)
-    requests_this_month: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    billing_month: Mapped[str | None] = mapped_column(String(7), nullable=True)  # "YYYY-MM"
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
-
-    plan: Mapped["Plan"] = relationship(back_populates="organizations")
-    members: Mapped[list["OrgMember"]] = relationship(back_populates="organization", cascade="all, delete-orphan")
-    usage_history: Mapped[list["OrgUsage"]] = relationship(back_populates="organization", cascade="all, delete-orphan")
-    invitations: Mapped[list["OrgInvitation"]] = relationship(back_populates="organization", cascade="all, delete-orphan")
-
-
-class OrgMember(Base):
-    """Membre d'une organisation (compte client avec email + mot de passe)."""
-
-    __tablename__ = "org_members"
-    __table_args__ = (
-        UniqueConstraint("org_id", "email", name="uq_org_member_email"),
-    )
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
-    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
-    password_hash: Mapped[str] = mapped_column(String(128), nullable=False)
-    full_name: Mapped[str] = mapped_column(String(200), nullable=False)
-    role: Mapped[OrgMemberRole] = mapped_column(SAEnum(OrgMemberRole, native_enum=False), default=OrgMemberRole.developer, nullable=False)
-    is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
-    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-
-    organization: Mapped["Organization"] = relationship(back_populates="members")
-
-
-class OrgUsage(Base):
-    """Historique de consommation mensuelle par organisation."""
-
-    __tablename__ = "org_usage"
-    __table_args__ = (
-        UniqueConstraint("org_id", "year_month", name="uq_org_usage_month"),
-    )
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
-    year_month: Mapped[str] = mapped_column(String(7), nullable=False)  # "YYYY-MM"
-    request_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
-
-    organization: Mapped["Organization"] = relationship(back_populates="usage_history")
-
-
-class OrgInvitation(Base):
-    """Invitation d'un membre dans une organisation."""
-
-    __tablename__ = "org_invitations"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
-    email: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[OrgMemberRole] = mapped_column(SAEnum(OrgMemberRole, native_enum=False), default=OrgMemberRole.developer, nullable=False)
-    token: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
-    invited_by: Mapped[str] = mapped_column(String(36), nullable=False)  # OrgMember.id
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-
-    organization: Mapped["Organization"] = relationship(back_populates="invitations")
+# Re-export modular multi-tenant SaaS models so Base.metadata discovers all tables.
+from app.models.saas_master import (  # noqa: E402, F401
+    AddonCatalog,
+    CmsContent,
+    ContactLead,
+    CurrencyRate,
+    Plan,
+    PlanTier,
+    PlatformSetting,
+)
+from app.models.saas_tenant import (  # noqa: E402, F401
+    EmailOtp,
+    Organization,
+    OrgAddon,
+    OrgInvitation,
+    OrgMember,
+    OrgMemberRole,
+    OrgRolePermission,
+    OrgStatus,
+    OrgUsage,
+    Payment,
+)

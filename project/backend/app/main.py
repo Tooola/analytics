@@ -19,9 +19,11 @@ async def lifespan(app: FastAPI):
     setup_logging()
     logger = get_logger("app")
     logger.info("Starting %s in %s mode", settings.app_name, settings.app_env)
-    # Create tables if they don't exist
+    # Create / migrate tables idempotently
     try:
-        Base.metadata.create_all(bind=engine)
+        from app.core.migrations import ensure_saas_schema
+
+        ensure_saas_schema(engine)
         logger.info("Database tables initialized successfully.")
     except Exception as exc:
         logger.error("Failed to initialize database tables: %s", exc)
@@ -48,13 +50,14 @@ async def lifespan(app: FastAPI):
             )
     except Exception as exc:
         logger.error("Failed to seed dashboard users: %s", exc)
-    # Seed public plans catalogue
+    # Seed public plans & SaaS catalogue
     try:
         with SessionLocal() as db:
-            from app.services.plans_seed import seed_plans
-            seed_plans(db)
+            from app.services.seed_service import seed_all
+
+            seed_all(db)
     except Exception as exc:
-        logger.error("Failed to seed plans: %s", exc)
+        logger.error("Failed to seed SaaS catalogue: %s", exc)
     yield
     logger.info("Shutting down %s", settings.app_name)
 

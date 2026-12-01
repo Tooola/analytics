@@ -1,229 +1,479 @@
-"""Client authentication endpoints — register & login for org members.
+"""Client authentication endpoints — 3-step registration with Brevo OTP verification & login.
 
 Routes:
-  POST /api/v1/client/auth/register  — create org + owner member + start trial
-  POST /api/v1/client/auth/login     — authenticate member, return client JWT
-  GET  /api/v1/client/auth/me        — return current member profile + org
+  POST /api/v1/client/auth/register    — Step 1+2 submit -> create pending org/owner + send 6-digit OTP
+  POST /api/v1/client/auth/verify-otp  — Step 3 OTP verify -> email_verified=True + issue client JWT
+  POST /api/v1/client/auth/resend-otp  — Resend 6-digit OTP (with cooldown)
+  POST /api/v1/client/auth/login       — Login (handles requires_otp / onboarding resume / /app)
+  GET  /api/v1/client/auth/me          — Current member profile + org + quota + onboarding status
 """
 
 from __future__ import annotations
 
-import secrets
+import hashlib
 import re
+import secrets
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
-import jwt
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, EmailStr, Field
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import require_client_member
+from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import create_client_token, decode_client_token, hash_password, verify_password
-from app.models import Organization, OrgMember, OrgMemberRole, OrgStatus, Plan, PlanTier
+from app.core.security import create_client_token, hash_password, verify_password
+from app.models.saas_master import Plan
+from app.models.saas_tenant import (
+    EmailOtp,
+    Organization,
+    OrgMember,
+    OrgMemberRole,
+    OrgStatus,
+)
+from app.services.currency_country import get_country
+from app.services.email_service import send_otp_email
+from app.services.platform_config import get_int
+from app.services.quota_service import get_effective_limits
 
 router = APIRouter(prefix="/client/auth", tags=["client-auth"])
 
+_SPECIAL_RE = re.compile(r"[!@#$%^&*()_+\-=\[\]{};':\"\\|,.<>/?`~]")
 
-# ---------------------------------------------------------------------------
-# Schemas
-# ---------------------------------------------------------------------------
 
 class RegisterRequest(BaseModel):
     org_name: str = Field(..., min_length=2, max_length=200)
-    plan: str = Field(default="free")           # slug: free | starter | enterprise
-    full_name: str = Field(..., min_length=2, max_length=200)
+    org_type: str = Field(default="startup", max_length=80)
+    country: str = Field(default="BJ", min_length=2, max_length=10)
+    state_region: str | None = Field(default=None, max_length=120)
+    city: str | None = Field(default=None, max_length=120)
+    phone: str = Field(..., min_length=5, max_length=50)
+
+    first_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str = Field(..., min_length=1, max_length=100)
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=128)
+    accept_terms: bool = Field(default=False)
+
+    intended_plan: str | None = Field(default=None, max_length=50)
+    intended_cycle: str = Field(default="monthly", max_length=15)
+    language: str = Field(default="fr", max_length=5)
+
+    @field_validator("password")
+    @classmethod
+    def check_password_strength(cls, v: str) -> str:
+        if (
+            len(v) < 8
+            or not re.search(r"[a-z]", v)
+            or not re.search(r"[A-Z]", v)
+            or not re.search(r"[0-9]", v)
+            or not _SPECIAL_RE.search(v)
+        ):
+            raise ValueError(
+                "Le mot de passe doit contenir au moins 8 caractères, une minuscule, "
+                "une majuscule, un chiffre et un caractère spécial."
+            )
+        return v
+
+
+class VerifyOtpRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(..., min_length=6, max_length=6)
+
+
+class ResendOtpRequest(BaseModel):
+    email: EmailStr
+    language: str = Field(default="fr", max_length=5)
 
 
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=1)
+    language: str = Field(default="fr", max_length=5)
 
-
-class OrgOut(BaseModel):
-    id: str
-    name: str
-    slug: str
-    plan_slug: str
-    status: str
-    max_requests: int
-    requests_this_month: int
-
-
-class MemberOut(BaseModel):
-    id: str
-    email: str
-    full_name: str
-    role: str
-    org: OrgOut
-
-
-class AuthResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    expires_in: int
-    member: MemberOut
-    org: OrgOut
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _slugify(name: str) -> str:
-    """Convert org name to a URL-safe slug."""
     slug = re.sub(r"[^\w\s-]", "", name.lower())
     slug = re.sub(r"[\s_-]+", "-", slug).strip("-")
-    return slug[:80]
+    return slug[:80] or "org"
 
 
-def _make_unique_slug(db: Session, base_slug: str) -> str:
+def _make_unique_slug(db: Session, base_slug: str, ignore_org_id: str | None = None) -> str:
     slug = base_slug
     counter = 1
-    while db.query(Organization).filter(Organization.slug == slug).first():
+    while True:
+        q = db.query(Organization).filter(Organization.slug == slug)
+        if ignore_org_id:
+            q = q.filter(Organization.id != ignore_org_id)
+        if not q.first():
+            return slug
         slug = f"{base_slug}-{counter}"
         counter += 1
-    return slug
 
 
-def _org_out(org: Organization) -> OrgOut:
-    return OrgOut(
-        id=org.id,
-        name=org.name,
-        slug=org.slug,
-        plan_slug=org.plan.slug if org.plan else "free",
-        status=org.status.value,
-        max_requests=org.plan.max_requests if org.plan else 500,
-        requests_this_month=org.requests_this_month,
-    )
+def _hash_otp(email: str, code: str) -> str:
+    payload = f"{settings.api_key_hash_secret}:{email.lower()}:{code}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _member_out(member: OrgMember, org: Organization) -> MemberOut:
-    return MemberOut(
-        id=member.id,
+def _create_and_send_otp(
+    db: Session,
+    member: OrgMember,
+    *,
+    lang: str = "fr",
+) -> tuple[int, int]:
+    now = datetime.now(timezone.utc)
+    expire_min = get_int(db, "otp", "expire_minutes", 10)
+    cooldown_sec = get_int(db, "otp", "resend_cooldown_seconds", 60)
+
+    db.query(EmailOtp).filter(
+        EmailOtp.member_id == member.id,
+        EmailOtp.consumed_at.is_(None),
+    ).update({"consumed_at": now})
+
+    code = f"{secrets.randbelow(900000) + 100000}"
+    otp = EmailOtp(
+        member_id=member.id,
         email=member.email,
-        full_name=member.full_name,
-        role=member.role.value,
-        org=_org_out(org),
+        code_hash=_hash_otp(member.email, code),
+        purpose="register_verify",
+        expires_at=now + timedelta(minutes=expire_min),
     )
+    db.add(otp)
+    db.commit()
+
+    send_otp_email(
+        db,
+        to_email=member.email,
+        full_name=member.full_name,
+        code=code,
+        expire_minutes=expire_min,
+        lang=lang,
+    )
+    return expire_min * 60, cooldown_sec
 
 
-def _get_current_member(request: Request, db: Session = Depends(get_db)) -> tuple[OrgMember, Organization]:
-    """Extract and validate the client JWT from the Authorization header."""
-    auth = request.headers.get("Authorization", "")
-    if not auth.startswith("Bearer "):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing client token.")
-    token = auth[7:]
-    try:
-        payload = decode_client_token(token)
-    except jwt.PyJWTError as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
+def serialize_client_session(db: Session, member: OrgMember, org: Organization) -> dict[str, Any]:
+    limits = get_effective_limits(db, org)
+    return {
+        "member": {
+            "id": member.id,
+            "first_name": member.first_name,
+            "last_name": member.last_name,
+            "full_name": member.full_name,
+            "email": member.email,
+            "role": member.role.value if hasattr(member.role, "value") else str(member.role),
+            "email_verified": member.email_verified,
+        },
+        "org": {
+            "id": org.id,
+            "name": org.name,
+            "slug": org.slug,
+            "org_type": org.org_type,
+            "country": org.country,
+            "state_region": org.state_region,
+            "city": org.city,
+            "phone": org.phone,
+            "currency": org.currency,
+            "plan_slug": org.plan.slug if org.plan else "free",
+            "billing_cycle": org.billing_cycle,
+            "intended_plan_slug": org.intended_plan_slug,
+            "intended_billing_cycle": org.intended_billing_cycle,
+            "status": org.status.value if hasattr(org.status, "value") else str(org.status),
+            "onboarding_completed": org.onboarding_completed,
+            "onboarding_step": org.onboarding_step,
+            "max_requests": limits["max_requests"],
+            "max_apps": limits["max_apps"],
+            "max_members": limits["max_members"],
+            "history_days": limits["history_days"],
+            "requests_this_month": org.requests_this_month,
+            "trial_ends_at": org.trial_ends_at.isoformat() if org.trial_ends_at else None,
+            "sub_valid_until": org.sub_valid_until.isoformat() if org.sub_valid_until else None,
+        },
+    }
 
-    member = db.query(OrgMember).filter(OrgMember.id == payload["sub"]).first()
-    if not member or not member.is_active:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Member not found or inactive.")
 
-    org = db.query(Organization).filter(Organization.id == member.org_id).first()
-    if not org or org.status == OrgStatus.suspended:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organisation suspendue.")
+@router.post("/register", status_code=status.HTTP_201_CREATED)
+def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Create draft Organization + Owner account (unverified) and dispatch 6-digit OTP."""
+    if not body.accept_terms:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Vous devez accepter les Conditions d'Utilisation et la Politique de Confidentialité.",
+        )
 
-    return member, org
-
-
-# ---------------------------------------------------------------------------
-# Routes
-# ---------------------------------------------------------------------------
-
-@router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-def register(body: RegisterRequest, db: Session = Depends(get_db)):
-    """Create a new organisation + owner member account."""
-    # Check email not already used globally
-    existing = db.query(OrgMember).filter(OrgMember.email == body.email).first()
-    if existing:
+    email = body.email.strip().lower()
+    existing_member = db.query(OrgMember).filter(OrgMember.email == email).first()
+    if existing_member and existing_member.email_verified:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cet email est déjà utilisé.")
 
-    # Resolve plan (only public plans allowed via self-service)
-    plan = db.query(Plan).filter(Plan.slug == body.plan, Plan.is_public == True).first()
-    if not plan:
-        # Fallback to free
-        plan = db.query(Plan).filter(Plan.slug == "free").first()
-    if not plan:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Plans non disponibles. Contactez le support.")
+    free_plan = db.query(Plan).filter(Plan.slug == "free").first()
+    if not free_plan:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Catalogue des plans indisponible. Contactez ITTIQ.",
+        )
 
-    # Create organisation
-    base_slug = _slugify(body.org_name) or "org"
-    slug = _make_unique_slug(db, base_slug)
-    trial_end = datetime.now(timezone.utc) + timedelta(days=14)
+    intended_slug = None
+    if body.intended_plan:
+        p = db.query(Plan).filter(
+            Plan.slug == body.intended_plan.strip().lower(),
+            Plan.is_active == True,  # noqa: E712
+            Plan.is_public == True,  # noqa: E712
+            Plan.is_custom == False,  # noqa: E712
+        ).first()
+        if p:
+            intended_slug = p.slug
 
-    org = Organization(
-        name=body.org_name,
-        slug=slug,
-        plan_id=plan.id,
-        status=OrgStatus.trial,
-        trial_ends_at=trial_end,
-        requests_this_month=0,
-        billing_month=datetime.now(timezone.utc).strftime("%Y-%m"),
+    intended_cycle = "yearly" if body.intended_cycle == "yearly" else "monthly"
+    country_info = get_country(body.country)
+    full_name = f"{body.first_name.strip()} {body.last_name.strip()}".strip()
+
+    if existing_member and not existing_member.email_verified:
+        org = db.get(Organization, existing_member.org_id)
+        if org:
+            org.name = body.org_name.strip()
+            org.slug = _make_unique_slug(db, _slugify(body.org_name), ignore_org_id=org.id)
+            org.org_type = body.org_type.strip()
+            org.country = country_info.code
+            org.state_region = (body.state_region or "").strip() or None
+            org.city = (body.city or "").strip() or None
+            org.phone = body.phone.strip()
+            org.currency = country_info.currency
+            org.intended_plan_slug = intended_slug
+            org.intended_billing_cycle = intended_cycle
+            org.onboarding_step = 3
+        existing_member.first_name = body.first_name.strip()
+        existing_member.last_name = body.last_name.strip()
+        existing_member.full_name = full_name
+        existing_member.password_hash = hash_password(body.password)
+        db.commit()
+        member = existing_member
+    else:
+        slug = _make_unique_slug(db, _slugify(body.org_name))
+        org = Organization(
+            name=body.org_name.strip(),
+            slug=slug,
+            org_type=body.org_type.strip(),
+            country=country_info.code,
+            state_region=(body.state_region or "").strip() or None,
+            city=(body.city or "").strip() or None,
+            phone=body.phone.strip(),
+            currency=country_info.currency,
+            plan_id=free_plan.id,
+            billing_cycle="monthly",
+            intended_plan_slug=intended_slug,
+            intended_billing_cycle=intended_cycle,
+            status=OrgStatus.pending_verification,
+            onboarding_completed=False,
+            onboarding_step=3,
+            max_requests=free_plan.max_requests,
+            max_apps=free_plan.max_apps,
+            max_members=free_plan.max_members,
+            history_days=free_plan.history_days,
+            requests_this_month=0,
+            billing_month=datetime.now(timezone.utc).strftime("%Y-%m"),
+        )
+        db.add(org)
+        db.flush()
+
+        member = OrgMember(
+            org_id=org.id,
+            first_name=body.first_name.strip(),
+            last_name=body.last_name.strip(),
+            full_name=full_name,
+            email=email,
+            password_hash=hash_password(body.password),
+            role=OrgMemberRole.owner,
+            email_verified=False,
+            is_active=True,
+        )
+        db.add(member)
+        db.commit()
+        db.refresh(member)
+        db.refresh(org)
+
+    expires_in, cooldown = _create_and_send_otp(db, member, lang=body.language)
+    return {
+        "success": True,
+        "email": member.email,
+        "org_id": org.id,
+        "country": org.country,
+        "currency": org.currency,
+        "intended_plan": org.intended_plan_slug,
+        "intended_cycle": org.intended_billing_cycle,
+        "otp_expires_in": expires_in,
+        "resend_cooldown": cooldown,
+    }
+
+
+@router.post("/verify-otp")
+def verify_otp(body: VerifyOtpRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Verify the 6-digit OTP code, unlock account, and issue a client JWT."""
+    email = body.email.strip().lower()
+    code = body.code.strip()
+    now = datetime.now(timezone.utc)
+
+    member = db.query(OrgMember).filter(OrgMember.email == email).first()
+    if not member:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Compte introuvable.")
+
+    otp = (
+        db.query(EmailOtp)
+        .filter(EmailOtp.member_id == member.id, EmailOtp.consumed_at.is_(None))
+        .order_by(EmailOtp.created_at.desc())
+        .first()
     )
-    db.add(org)
-    db.flush()  # get org.id
+    if not otp:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Aucun code actif. Veuillez en demander un nouveau.")
 
-    # Create owner member
-    member = OrgMember(
-        org_id=org.id,
-        email=body.email,
-        password_hash=hash_password(body.password),
-        full_name=body.full_name,
-        role=OrgMemberRole.owner,
-        is_active=True,
-    )
-    db.add(member)
+    expires_at = otp.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    if expires_at < now:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Code expiré. Veuillez renvoyer un nouveau code.")
+
+    max_attempts = get_int(db, "otp", "max_attempts", 5)
+    if otp.attempts >= max_attempts:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Trop de tentatives erronées. Demandez un nouveau code.")
+
+    expected_hash = _hash_otp(email, code)
+    if not secrets.compare_digest(expected_hash, otp.code_hash):
+        otp.attempts += 1
+        db.commit()
+        remaining = max(0, max_attempts - otp.attempts)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Code invalide ({remaining} tentative(s) restante(s)).",
+        )
+
+    otp.consumed_at = now
+    member.email_verified = True
+    member.email_verified_at = now
+    member.last_login_at = now
+
+    org = db.get(Organization, member.org_id)
+    if not org:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organisation introuvable.")
+
+    if org.status == OrgStatus.pending_verification:
+        org.status = OrgStatus.onboarding
+    if not org.onboarding_completed and org.onboarding_step < 4:
+        org.onboarding_step = 4
+
     db.commit()
-    db.refresh(org)
     db.refresh(member)
+    db.refresh(org)
 
-    # Reload relationships
-    org.plan = plan
-
-    token, ttl = create_client_token(member.id, org.id, member.email, member.role.value)
-    return AuthResponse(
-        access_token=token,
-        expires_in=ttl,
-        member=_member_out(member, org),
-        org=_org_out(org),
+    token, ttl = create_client_token(
+        member.id,
+        org.id,
+        member.email,
+        member.role.value,
+        email_verified=True,
+        onboarding_completed=org.onboarding_completed,
     )
+    session_data = serialize_client_session(db, member, org)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": ttl,
+        **session_data,
+    }
 
 
-@router.post("/login", response_model=AuthResponse)
-def login(body: LoginRequest, db: Session = Depends(get_db)):
-    """Authenticate an org member and return a client JWT."""
-    member = db.query(OrgMember).filter(OrgMember.email == body.email).first()
+@router.post("/resend-otp")
+def resend_otp(body: ResendOtpRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Resend a fresh 6-digit OTP after cooldown check."""
+    email = body.email.strip().lower()
+    member = db.query(OrgMember).filter(OrgMember.email == email).first()
+    if not member:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Compte introuvable.")
+    if member.email_verified:
+        return {"success": True, "already_verified": True}
+
+    cooldown_sec = get_int(db, "otp", "resend_cooldown_seconds", 60)
+    last_otp = (
+        db.query(EmailOtp)
+        .filter(EmailOtp.member_id == member.id)
+        .order_by(EmailOtp.created_at.desc())
+        .first()
+    )
+    if last_otp:
+        created = last_otp.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        elapsed = (datetime.now(timezone.utc) - created).total_seconds()
+        if elapsed < cooldown_sec:
+            wait_s = int(cooldown_sec - elapsed)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Veuillez patienter {wait_s}s avant de renvoyer un code.",
+            )
+
+    expires_in, cooldown = _create_and_send_otp(db, member, lang=body.language)
+    return {
+        "success": True,
+        "email": member.email,
+        "otp_expires_in": expires_in,
+        "resend_cooldown": cooldown,
+    }
+
+
+@router.post("/login")
+def login(body: LoginRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Authenticate an organization member; resumes at OTP or Onboarding if incomplete."""
+    email = body.email.strip().lower()
+    member = db.query(OrgMember).filter(OrgMember.email == email).first()
     if not member or not verify_password(body.password, member.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Email ou mot de passe incorrect.")
     if not member.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Compte désactivé.")
 
-    org = db.query(Organization).filter(Organization.id == member.org_id).first()
+    org = db.get(Organization, member.org_id)
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organisation introuvable.")
-    if org.status == OrgStatus.suspended:
+    if org.is_suspended or org.status == OrgStatus.suspended:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organisation suspendue. Contactez ITTIQ.")
 
-    # Update last login
+    if not member.email_verified:
+        expires_in, cooldown = _create_and_send_otp(db, member, lang=body.language)
+        return {
+            "requires_otp": True,
+            "email": member.email,
+            "otp_expires_in": expires_in,
+            "resend_cooldown": cooldown,
+            "access_token": None,
+        }
+
     member.last_login_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(org)
 
-    token, ttl = create_client_token(member.id, org.id, member.email, member.role.value)
-    return AuthResponse(
-        access_token=token,
-        expires_in=ttl,
-        member=_member_out(member, org),
-        org=_org_out(org),
+    token, ttl = create_client_token(
+        member.id,
+        org.id,
+        member.email,
+        member.role.value,
+        email_verified=True,
+        onboarding_completed=org.onboarding_completed,
     )
+    session_data = serialize_client_session(db, member, org)
+    return {
+        "requires_otp": False,
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": ttl,
+        **session_data,
+    }
 
 
-@router.get("/me", response_model=MemberOut)
-def me(deps=Depends(_get_current_member)):
+@router.get("/me")
+def get_me(
+    deps: tuple[OrgMember, Organization] = Depends(require_client_member),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
     member, org = deps
-    return _member_out(member, org)
+    return serialize_client_session(db, member, org)

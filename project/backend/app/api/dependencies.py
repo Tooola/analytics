@@ -7,8 +7,8 @@ from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.security import decode_dashboard_token
-from app.models import Application, User
+from app.core.security import decode_client_token, decode_dashboard_token
+from app.models import Application, OrgMember, Organization, OrgStatus, User
 from app.repositories.application_repo import ApplicationRepository
 
 
@@ -102,4 +102,51 @@ def optional_dashboard_user(
     except Exception:
         return None
     return None
+
+
+def require_client_member(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> tuple[OrgMember, Organization]:
+    """Authenticate a client organization member via `Authorization: Bearer <client JWT>`."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Jeton client manquant.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        payload = decode_client_token(token)
+    except pyjwt.PyJWTError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session client invalide ou expirée.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    member = db.get(OrgMember, str(payload.get("sub", "")))
+    if not member or not member.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Compte membre introuvable ou désactivé.",
+        )
+    org = db.get(Organization, member.org_id)
+    if not org or org.is_suspended or org.status == OrgStatus.suspended:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Organisation suspendue. Veuillez contacter ITTIQ.",
+        )
+    return member, org
+
+
+def require_verified_client(
+    deps: tuple[OrgMember, Organization] = Depends(require_client_member),
+) -> tuple[OrgMember, Organization]:
+    member, org = deps
+    if not member.email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Email non vérifié. Veuillez valider le code OTP.",
+        )
+    return member, org
 
