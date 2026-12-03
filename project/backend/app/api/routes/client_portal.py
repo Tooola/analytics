@@ -27,6 +27,7 @@ from app.api.routes.public import serialize_plan
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import decode_client_token, generate_api_key, hash_api_key, verify_password
+from app.core.urls import resolve_frontend_base_url, resolve_redirect_url
 from app.models import AnalysisRun, Application, ApplicationStatus, Dataset
 from app.models.saas_master import AddonCatalog, Plan
 from app.models.saas_tenant import (
@@ -547,8 +548,9 @@ def invite_team_member(
     db.refresh(inv)
 
     language = "en" if body.language.lower().startswith("en") else "fr"
+    frontend_base = resolve_frontend_base_url(request, db=db)
     invite_url = (
-        f"{settings.frontend_url.rstrip('/')}/app/accept-invitation"
+        f"{frontend_base}/app/accept-invitation"
         f"?token={quote(token, safe='')}"
     )
     invitation = render_email(
@@ -991,8 +993,8 @@ class ChangePlanRequest(BaseModel):
     billing_cycle: str = "monthly"
     provider: str = "sandbox"
     phone: str | None = None
-    return_url: str = "http://127.0.0.1:5173/app"
-    cancel_url: str = "http://127.0.0.1:5173/app"
+    return_url: str | None = Field(default=None, max_length=500)
+    cancel_url: str | None = Field(default=None, max_length=500)
 
 
 @router.post("/subscription/change")
@@ -1081,21 +1083,39 @@ def change_org_plan(
         return {"completed": True, "checkout_url": None, **serialize_client_session(db, member, org)}
 
     if provider == "paypal":
+        resolved_return_url = resolve_redirect_url(
+            request,
+            explicit_url=body.return_url,
+            default_path="/app?payment=paypal",
+            db=db,
+        )
+        resolved_cancel_url = resolve_redirect_url(
+            request,
+            explicit_url=body.cancel_url,
+            default_path="/app?payment=cancelled",
+            db=db,
+        )
         init = initiate_paypal_order(
             db,
             amount_usd=converted["amount_usd"],
-            return_url=body.return_url,
-            cancel_url=body.cancel_url,
+            return_url=resolved_return_url,
+            cancel_url=resolved_cancel_url,
         )
     elif provider == "pawapay":
         payment_language = "EN" if request.headers.get("accept-language", "fr").lower().startswith("en") else "FR"
+        resolved_return_url = resolve_redirect_url(
+            request,
+            explicit_url=body.return_url,
+            default_path="/app?payment=pawapay",
+            db=db,
+        )
         init = initiate_pawapay_payment(
             db,
             amount=converted["amount"],
             currency=converted["currency"],
             phone=body.phone or org.phone or "",
             country_alpha3=_country_alpha3(org.country),
-            return_url=body.return_url,
+            return_url=resolved_return_url,
             description=f"Plan {plan.name_en if payment_language == 'EN' else plan.name_fr}",
             language=payment_language,
         )
@@ -1219,6 +1239,8 @@ class PurchaseAddonRequest(BaseModel):
     packs: int = Field(default=1, ge=1, le=50)
     provider: str = "pawapay"
     phone: str | None = Field(default=None, max_length=40)
+    return_url: str | None = Field(default=None, max_length=500)
+    cancel_url: str | None = Field(default=None, max_length=500)
 
 
 class AccountDeletionRequest(BaseModel):
@@ -1270,11 +1292,23 @@ def purchase_org_addon(
     elif provider == "paypal":
         if not get_bool(db, "payment", "paypal_enabled", True):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="PayPal est désactivé.")
+        resolved_return_url = resolve_redirect_url(
+            request,
+            explicit_url=body.return_url,
+            default_path="/app?payment=paypal",
+            db=db,
+        )
+        resolved_cancel_url = resolve_redirect_url(
+            request,
+            explicit_url=body.cancel_url,
+            default_path="/app?payment=cancelled",
+            db=db,
+        )
         init = initiate_paypal_order(
             db,
             amount_usd=conv["amount_usd"],
-            return_url=f"{settings.frontend_url.rstrip('/')}/app?payment=paypal",
-            cancel_url=f"{settings.frontend_url.rstrip('/')}/app?payment=cancelled",
+            return_url=resolved_return_url,
+            cancel_url=resolved_cancel_url,
         )
         payment_status = "pending"
     elif provider == "pawapay":
@@ -1290,13 +1324,19 @@ def purchase_org_addon(
                 detail="A Mobile Money number is required." if request.headers.get("accept-language", "fr").lower().startswith("en") else "Un numéro Mobile Money est requis.",
             )
         payment_language = "EN" if request.headers.get("accept-language", "fr").lower().startswith("en") else "FR"
+        resolved_return_url = resolve_redirect_url(
+            request,
+            explicit_url=body.return_url,
+            default_path="/app?payment=pawapay",
+            db=db,
+        )
         init = initiate_pawapay_payment(
             db,
             amount=conv["amount"],
             currency=conv["currency"],
             phone=phone,
             country_alpha3=_country_alpha3(org.country),
-            return_url=f"{settings.frontend_url.rstrip('/')}/app?payment=pawapay",
+            return_url=resolved_return_url,
             description=f"Add-on {(item.label_en if payment_language == 'EN' else item.label_fr)[:40]}",
             language=payment_language,
         )

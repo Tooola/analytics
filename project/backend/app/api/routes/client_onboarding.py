@@ -21,9 +21,9 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_verified_client
 from app.api.routes.client_auth import serialize_client_session
-from app.core.config import settings
 from app.api.routes.public import serialize_plan
 from app.core.database import get_db
+from app.core.urls import resolve_redirect_url
 from app.models.saas_master import CurrencyRate, Plan
 from app.models.saas_tenant import Organization, OrgMember, OrgStatus, Payment
 from app.services.currency_country import convert_usd_amount, get_enabled_payment_methods
@@ -51,6 +51,8 @@ class CompletePaymentRequest(BaseModel):
     billing_cycle: str = Field(default="monthly", max_length=15)
     provider: str = Field(..., min_length=2, max_length=30)  # paypal | pawapay | sandbox
     phone: str | None = Field(default=None, max_length=50)
+    return_url: str | None = Field(default=None, max_length=500)
+    cancel_url: str | None = Field(default=None, max_length=500)
 
 
 def _activate_organization_plan(
@@ -330,24 +332,41 @@ def complete_payment(
         db.flush()
         return _finish_onboarding_payment(db, member, org, payment, request, background_tasks)
 
-    frontend = settings.frontend_url.rstrip("/")
     if provider == "paypal":
+        paypal_return_url = resolve_redirect_url(
+            request,
+            explicit_url=body.return_url,
+            default_path="/app/onboarding?payment=paypal",
+            db=db,
+        )
+        paypal_cancel_url = resolve_redirect_url(
+            request,
+            explicit_url=body.cancel_url,
+            default_path="/app/onboarding?payment=cancelled",
+            db=db,
+        )
         init = initiate_paypal_order(
             db,
             amount_usd=converted["amount_usd"],
-            return_url=f"{frontend}/app/onboarding?payment=paypal",
-            cancel_url=f"{frontend}/app/onboarding?payment=cancelled",
+            return_url=paypal_return_url,
+            cancel_url=paypal_cancel_url,
         )
     else:
         phone = body.phone or org.phone or ""
         payment_language = "EN" if request.headers.get("accept-language", "fr").lower().startswith("en") else "FR"
+        pawapay_return_url = resolve_redirect_url(
+            request,
+            explicit_url=body.return_url,
+            default_path="/app/onboarding?payment=pawapay",
+            db=db,
+        )
         init = initiate_pawapay_payment(
             db,
             amount=converted["amount"],
             currency=converted["currency"],
             phone=phone,
             country_alpha3=_country_alpha3(org.country),
-            return_url=f"{frontend}/app/onboarding?payment=pawapay",
+            return_url=pawapay_return_url,
             description=f"Plan {plan.name_en if payment_language == 'EN' else plan.name_fr}",
             language=payment_language,
         )

@@ -215,6 +215,8 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
         billing_cycle: billingCycle,
         provider: selectedProvider,
         phone: momoPhone.trim() || org?.phone || null,
+        return_url: `${window.location.origin}/app/onboarding?payment=${selectedProvider}`,
+        cancel_url: `${window.location.origin}/app/onboarding?payment=cancelled`,
       });
       if (res.completed) {
         applyAuthData(res);

@@ -928,7 +928,14 @@ export function OrgAddons() {
     if (!accepted) return;
     setBusyFeature(addon.feature); setError(''); setNotice('');
     try {
-      const result = await clientApi.purchaseAddon({ feature: addon.feature, packs: 1, provider, phone });
+      const result = await clientApi.purchaseAddon({
+        feature: addon.feature,
+        packs: 1,
+        provider,
+        phone,
+        return_url: `${window.location.origin}/app?payment=${provider}`,
+        cancel_url: `${window.location.origin}/app?payment=cancelled`,
+      });
       if (result.checkout_url) {
         sessionStorage.setItem('oak_pending_client_payment', result.provider_ref || '');
         sessionStorage.setItem('oak_pending_client_provider', provider);
