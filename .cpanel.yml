@@ -8,6 +8,6 @@ deployment:
     - /bin/cp project/backend/passenger_wsgi.py $DEPLOYPATH/
     - /bin/cp project/backend/requirements.txt $DEPLOYPATH/
     - /bin/rm -f $DEPLOYPATH/migrate_db.py
-    - /bin/find $DEPLOYPATH -name __pycache__ -type d -prune -exec /bin/rm -rf {} +
     - /bin/mkdir -p $DEPLOYPATH/tmp
+    - /bin/find $DEPLOYPATH -name __pycache__ -type d -prune -exec /bin/rm -rf {} + || true
     - /bin/touch $DEPLOYPATH/tmp/restart.txt
