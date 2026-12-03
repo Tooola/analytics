@@ -22,6 +22,7 @@ export default function UsersManager({ currentUser }) {
 
   // Form states
   const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState('admin');
 
@@ -81,15 +82,17 @@ export default function UsersManager({ currentUser }) {
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
-    if (!username.trim() || !password) return;
+    if (!username.trim() || !email.trim() || !password) return;
     setSubmitting(true);
     try {
       await api.createUser({
         username: username.trim(),
+        email: email.trim().toLowerCase(),
         password,
         role,
       });
       setUsername('');
+      setEmail('');
       setPassword('');
       setRole('admin');
       await loadUsers();
@@ -174,7 +177,7 @@ export default function UsersManager({ currentUser }) {
           <UserPlus className="h-4 w-4 text-indigo-500" />
           Créer un nouvel administrateur
         </h2>
-        <form onSubmit={handleCreateUser} className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+        <form onSubmit={handleCreateUser} className="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
               Identifiant / Email
@@ -185,6 +188,19 @@ export default function UsersManager({ currentUser }) {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="ex: marie.dupont"
+              className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              E-mail pour le code OTP
+            </label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="marie@domaine.com"
               className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
             />
           </div>
@@ -257,6 +273,7 @@ export default function UsersManager({ currentUser }) {
                       </div>
                       <div>
                         <span>{u.username}</span>
+                        <span className="block text-[10px] font-normal text-slate-400">{u.email || 'E-mail non configuré'}</span>
                         {isCurrent && (
                           <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 font-semibold">
                             Vous

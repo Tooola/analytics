@@ -15,9 +15,11 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
+import { emitToast } from '../shared/components/ToastProvider';
 
 export default function OrganizationsManager() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const isFr = language === 'fr';
   const [searchTerm, setSearchTerm] = useState('');
   const [filterPlan, setFilterPlan] = useState('all');
 
@@ -116,7 +118,7 @@ export default function OrganizationsManager() {
         </div>
 
         <button 
-          onClick={() => alert("Formulaire de provisionnement d'organisation manuelle (disponible avec le backend Phase 2)")}
+          onClick={() => emitToast(isFr ? 'Le provisionnement est disponible dans le Back-office SaaS.' : 'Organization provisioning is available in the SaaS back office.', 'info')}
           className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-colors shadow-lg shadow-indigo-600/30"
         >
           <Plus className="h-4 w-4" />
@@ -247,7 +249,7 @@ export default function OrganizationsManager() {
                     </td>
                     <td className="px-6 py-4 text-right">
                       <button 
-                        onClick={() => alert(`Gestion avancée de l'organisation "${org.name}" (Surclassement, Quotas, Impersonation)`)}
+                        onClick={() => emitToast(isFr ? `La gestion avancée de « ${org.name} » est disponible dans le Back-office SaaS.` : `Advanced management for “${org.name}” is available in the SaaS back office.`, 'info')}
                         className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-indigo-500 hover:text-indigo-600 text-xs font-semibold transition-colors"
                       >
                         Gérer

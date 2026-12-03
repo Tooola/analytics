@@ -132,7 +132,18 @@ def send_otp_email(
     expire_minutes: int = 10,
     lang: str = "fr",
 ) -> dict[str, str | bool]:
-    subject, text, html = _build_otp_html(code, full_name, expire_minutes, lang=lang)
+    from app.services.email_templates import render_email
+
+    try:
+        message = render_email(
+            db,
+            "otp_verification",
+            lang,
+            {"full_name": full_name, "code": code, "expire_minutes": expire_minutes},
+        )
+        subject, text, html = message["subject"], message["text_body"], message["html_body"]
+    except Exception:  # pragma: no cover - template fallback must never block auth
+        subject, text, html = _build_otp_html(code, full_name, expire_minutes, lang=lang)
     return send_email(
         db,
         to_email=to_email,

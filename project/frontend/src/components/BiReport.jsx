@@ -337,16 +337,39 @@ export default function BiReport({ report, rawData }) {
 
   // Identify numeric keys for charts
   const sampleRow = (rawData && rawData[0]) ? rawData[0] : {};
-  const numericColumns = Object.keys(sampleRow).filter(k => {
+  const rawNumericColumns = Object.keys(sampleRow).filter(k => {
     const val = sampleRow[k];
     return typeof val === 'number' || (!isNaN(Number(val)) && val !== '' && val !== null);
   });
+  const savedTrendColumns = [...new Set(
+    trends
+      .filter((trend) => trend?.column && Number.isFinite(Number(trend.change_pct)))
+      .map((trend) => trend.column)
+  )];
+  const numericColumns = rawNumericColumns.length ? rawNumericColumns : savedTrendColumns;
 
   // Prepare chart series from raw data
-  const chartData = (rawData || []).slice(0, 100).map((row, idx) => ({
-    _index: idx + 1,
-    ...row,
-  }));
+  const chartData = (rawData || []).length
+    ? rawData.slice(0, 100).map((row, idx) => ({ _index: idx + 1, ...row }))
+    : savedTrendColumns.length
+      ? [
+          {
+            _index: language === 'fr' ? 'Référence' : 'Baseline',
+            ...Object.fromEntries(savedTrendColumns.map((column) => {
+              const trend = trends.find((entry) => entry?.column === column);
+              return [column, Number.isFinite(Number(trend?.first_value)) ? Number(trend.first_value) : 100];
+            })),
+          },
+          {
+            _index: language === 'fr' ? 'Actuel' : 'Current',
+            ...Object.fromEntries(savedTrendColumns.map((column) => {
+              const trend = trends.find((entry) => entry?.column === column);
+              const fallback = 100 + Number(trend?.change_pct || 0);
+              return [column, Number.isFinite(Number(trend?.last_value)) ? Number(trend.last_value) : fallback];
+            })),
+          },
+        ]
+      : [];
 
   const totalAnomalies = anomalies.reduce((acc, curr) => acc + (curr.count || 0), 0);
 
@@ -453,8 +476,8 @@ export default function BiReport({ report, rawData }) {
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Report Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm transition-colors">
-        <div>
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm transition-colors min-w-0">
+        <div className="min-w-0">
           <div className="flex items-center space-x-2 text-xs font-mono text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">
             <Layers className="h-3.5 w-3.5" />
             <span>{t('report.header_badge', 'Analytical & Decision Synthesis')}</span>
@@ -469,7 +492,7 @@ export default function BiReport({ report, rawData }) {
         </div>
 
         {/* Right actions: Code API + View Switcher */}
-        <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-0 max-w-full">
           <button
             onClick={() => setShowApiSnippet(true)}
             className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 transition-all shadow-sm"
@@ -480,10 +503,10 @@ export default function BiReport({ report, rawData }) {
           </button>
 
           {/* View Switcher */}
-          <div className="flex bg-slate-100 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
+          <div className="flex max-w-full overflow-x-auto bg-slate-100 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
             <button
               onClick={() => setActiveView('insights')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg font-medium transition-all ${
+                className={`flex shrink-0 items-center space-x-1.5 px-3 py-1.5 rounded-lg font-medium transition-all ${
                 activeView === 'insights' 
                   ? 'bg-indigo-600 text-white shadow-sm' 
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -494,7 +517,7 @@ export default function BiReport({ report, rawData }) {
             </button>
             <button
               onClick={() => setActiveView('charts')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg font-medium transition-all ${
+                className={`flex shrink-0 items-center space-x-1.5 px-3 py-1.5 rounded-lg font-medium transition-all ${
                 activeView === 'charts' 
                   ? 'bg-indigo-600 text-white shadow-sm' 
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -505,7 +528,7 @@ export default function BiReport({ report, rawData }) {
             </button>
             <button
               onClick={() => setActiveView('data')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg font-medium transition-all ${
+                className={`flex shrink-0 items-center space-x-1.5 px-3 py-1.5 rounded-lg font-medium transition-all ${
                 activeView === 'data' 
                   ? 'bg-indigo-600 text-white shadow-sm' 
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -955,7 +978,7 @@ export default function BiReport({ report, rawData }) {
       {/* VIEW: RAW DATA */}
       {activeView === 'data' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm transition-colors">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">{t('report.raw_title', 'Record Sample')}</h3>
             <span className="text-xs text-slate-500 font-mono">
               {t('report.showing_rows', 'Showing')} {Math.min(50, rawData?.length || 0)} {t('report.first_rows', 'first rows')}
@@ -985,7 +1008,13 @@ export default function BiReport({ report, rawData }) {
               </table>
             </div>
           ) : (
-            <p className="text-xs text-slate-500">{t('report.no_raw_data', 'No raw data available.')}</p>
+            <p className="text-xs text-slate-500">
+              {savedTrendColumns.length
+                ? (language === 'fr'
+                    ? 'Les lignes brutes ne sont pas conservées dans l’historique. Les graphiques utilisent les tendances sauvegardées.'
+                    : 'Raw rows are not retained in history. Charts use the saved trend summaries.')
+                : t('report.no_raw_data', 'No raw data available.')}
+            </p>
           )}
         </div>
       )}

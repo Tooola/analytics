@@ -92,6 +92,9 @@ class CurrencyRate(Base):
     rate_from_usd: Mapped[float] = mapped_column(Float, nullable=False)
     decimals: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
+    rate_source: Mapped[str] = mapped_column(String(80), default="seed", nullable=False)
+    rate_as_of: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_manual_override: Mapped[bool] = mapped_column(default=False, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
 
 
@@ -126,6 +129,22 @@ class PlatformSetting(Base):
     key: Mapped[str] = mapped_column(String(100), nullable=False)
     value: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_secret: Mapped[bool] = mapped_column(default=False, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class EmailTemplate(Base):
+    """Localized, Master-editable e-mail templates with named placeholders."""
+
+    __tablename__ = "email_templates"
+    __table_args__ = (UniqueConstraint("template_key", "language", name="uq_email_template_language"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    template_key: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    language: Mapped[str] = mapped_column(String(5), nullable=False, default="fr")
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    text_body: Mapped[str] = mapped_column(Text, nullable=False)
+    html_body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
 
 

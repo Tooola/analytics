@@ -21,11 +21,13 @@ import BiReport from '../components/BiReport';
 import ConsolidatedPanel from '../components/ConsolidatedPanel';
 import PeriodComparisonPanel from '../components/PeriodComparisonPanel';
 import { useLanguage } from '../i18n/LanguageContext';
+import { emitToast } from '../shared/components/ToastProvider';
 import { api } from '../api/client';
 import { listHistory } from '../api/history';
 
 export default function History({ currentUser }) {
   const { language } = useLanguage();
+  const isEn = language === 'en';
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [openId, setOpenId] = useState(null);
@@ -177,12 +179,13 @@ export default function History({ currentUser }) {
         });
         setComparisonResult(res);
       } else {
-        alert(
-          "Pour comparer, les analyses doivent contenir les données brutes (lancées depuis le Test Rapide ou les formulaires d'analyse)."
+        emitToast(
+          "Pour comparer, les analyses doivent contenir les données brutes (lancées depuis le Test Rapide ou les formulaires d'analyse).",
+          'info'
         );
       }
     } catch (err) {
-      alert('Erreur lors de la comparaison : ' + err.message);
+      emitToast(`${isEn ? 'Comparison failed: ' : 'Échec de la comparaison : '}${err.message}`, 'error');
     } finally {
       setComparing(false);
     }

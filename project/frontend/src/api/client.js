@@ -5,7 +5,8 @@
 
 const DEFAULT_API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 
-const TOKEN_KEY = 'oak_token';
+const TOKEN_KEY = 'oak_master_token';
+const LEGACY_TOKEN_KEYS = ['oak_token', 'oak_auth_token'];
 
 export function getApiBase() {
   return DEFAULT_API_BASE;
@@ -19,19 +20,34 @@ export function setApiBase() {
 // ─── Dashboard session (JWT from POST /auth/login) ────────────────────────
 
 export function getAuthToken() {
-  return localStorage.getItem(TOKEN_KEY) || '';
+  const current = localStorage.getItem(TOKEN_KEY);
+  if (current) return current;
+
+  // One-time migration for existing Master Admin sessions saved by the
+  // pre-portal dashboard client.
+  const legacy = LEGACY_TOKEN_KEYS
+    .map((key) => localStorage.getItem(key) || '')
+    .find(Boolean) || '';
+  if (legacy) {
+    localStorage.setItem(TOKEN_KEY, legacy);
+    LEGACY_TOKEN_KEYS.forEach((key) => localStorage.removeItem(key));
+  }
+  return legacy;
 }
 
 export function setAuthToken(token) {
   if (!token) {
     localStorage.removeItem(TOKEN_KEY);
+    LEGACY_TOKEN_KEYS.forEach((key) => localStorage.removeItem(key));
   } else {
     localStorage.setItem(TOKEN_KEY, token);
+    LEGACY_TOKEN_KEYS.forEach((key) => localStorage.removeItem(key));
   }
 }
 
 export function clearAuthToken() {
   localStorage.removeItem(TOKEN_KEY);
+  LEGACY_TOKEN_KEYS.forEach((key) => localStorage.removeItem(key));
 }
 
 export function getStoredApiKey() {
@@ -105,19 +121,29 @@ export const api = {
   getHealth: () => request('/api/v1/health'),
 
   // Dashboard authentication
-  login: ({ username, password }) =>
+  login: ({ email, password }) =>
     request('/api/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ email, password }),
+    }),
+  verifyDashboardOtp: ({ email, code }) =>
+    request('/api/v1/auth/verify-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    }),
+  resendDashboardOtp: (email) =>
+    request('/api/v1/auth/resend-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
     }),
   me: () => request('/api/v1/auth/me'),
 
   // Users (Multi-Admins)
   getUsers: () => request('/api/v1/auth/users'),
-  createUser: ({ username, password, role }) =>
+  createUser: ({ username, email, password, role }) =>
     request('/api/v1/auth/users', {
       method: 'POST',
-      body: JSON.stringify({ username, password, role }),
+      body: JSON.stringify({ username, email, password, role }),
     }),
   updateUser: (userId, data) =>
     request(`/api/v1/auth/users/${userId}`, {

@@ -12,10 +12,15 @@ from app.core.database import Base
 from app.models import Application, Dataset, DatasetField, AnalysisRun, Insight  # noqa: F401
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# A caller that passes an explicit URL (e.g. the startup schema bootstrap)
+# keeps it; otherwise fall back to DATABASE_URL from Settings.
+if not config.get_main_option("sqlalchemy.url"):
+    config.set_main_option("sqlalchemy.url", settings.database_url)
 
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+if config.config_file_name is not None and not config.attributes.get("skip_fileconfig"):
+    # disable_existing_loggers=False: when Alembic runs in-process (startup
+    # bootstrap) it must not silence the application's already-configured loggers.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

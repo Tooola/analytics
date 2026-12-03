@@ -65,7 +65,7 @@ const SAMPLE_COMPARE_B = [
   { "date": "2026-11-05", "ventes_unites": 190, "chiffre_affaires_eur": 19800, "depenses_marketing_eur": 1950, "visiteurs": 4700, "taux_retours_pct": 2.5 }
 ];
 
-export default function QuickTest({ currentUser }) {
+export default function QuickTest({ currentUser, apiClient = api, saveLocalHistory = true }) {
   const { language: currentLang, t } = useLanguage();
   const [activeTab, setActiveTab] = useState('single'); // 'single' | 'compare'
   const [showApiModal, setShowApiModal] = useState(false);
@@ -129,7 +129,7 @@ export default function QuickTest({ currentUser }) {
 
     setLoading(true);
     try {
-      const result = await api.quickAnalyze({
+      const result = await apiClient.quickAnalyze({
         data: dataToSubmit,
         analysis: analyses,
         include_ai: includeAi,
@@ -138,19 +138,21 @@ export default function QuickTest({ currentUser }) {
       });
       setReport(result);
       setParsedData(dataToSubmit);
-      saveHistory({
-        id: result.id,
-        kind: 'quick',
-        title: label || 'quick-test',
-        app: 'Test rapide',
-        datasets: [],
-        rows: dataToSubmit.length,
-        analyses,
-        aiStatus: result.ai_status || null,
-        report: result,
-        payloads: dataToSubmit,
-        operator_username: currentUser?.username || 'Admin',
-      });
+      if (saveLocalHistory) {
+        saveHistory({
+          id: result.id,
+          kind: 'quick',
+          title: label || 'quick-test',
+          app: 'Test rapide',
+          datasets: [],
+          rows: dataToSubmit.length,
+          analyses,
+          aiStatus: result.ai_status || null,
+          report: result,
+          payloads: dataToSubmit,
+          operator_username: currentUser?.username || 'Admin',
+        });
+      }
     } catch (err) {
       setError(err.message || "Erreur lors de l'exécution de l'analyse.");
     } finally {
@@ -183,7 +185,7 @@ export default function QuickTest({ currentUser }) {
 
     setCompareLoading(true);
     try {
-      const result = await api.quickCompare({
+      const result = await apiClient.quickCompare({
         period_a: { label: periodALabel || 'Période A', data: dataA },
         period_b: { label: periodBLabel || 'Période B', data: dataB },
         label: compareLabel || 'comparatif-temporel',
@@ -191,18 +193,20 @@ export default function QuickTest({ currentUser }) {
         language: analysisLang,
       });
       setCompareReport(result);
-      saveHistory({
-        kind: 'quick',
-        title: `Comparatif: ${periodALabel} vs ${periodBLabel}`,
-        app: 'Comparatif temporel',
-        datasets: [],
-        rows: dataA.length + dataB.length,
-        analyses: ['compare'],
-        aiStatus: result.ai_status || null,
-        report: result,
-        payloads: { period_a: dataA, period_b: dataB },
-        operator_username: currentUser?.username || 'Admin',
-      });
+      if (saveLocalHistory) {
+        saveHistory({
+          kind: 'quick',
+          title: `Comparatif: ${periodALabel} vs ${periodBLabel}`,
+          app: 'Comparatif temporel',
+          datasets: [],
+          rows: dataA.length + dataB.length,
+          analyses: ['compare'],
+          aiStatus: result.ai_status || null,
+          report: result,
+          payloads: { period_a: dataA, period_b: dataB },
+          operator_username: currentUser?.username || 'Admin',
+        });
+      }
     } catch (err) {
       setCompareError(err.message || "Erreur lors de l'exécution du comparatif.");
     } finally {

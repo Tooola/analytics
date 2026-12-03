@@ -9,7 +9,6 @@ import {
   Building2, 
   CreditCard, 
   CheckCircle2, 
-  ArrowRight, 
   Copy, 
   Check, 
   Sun, 
@@ -54,7 +53,7 @@ function autoDetectVisitorCountry() {
   return { country: '', currency: '' };
 }
 
-export default function LandingPage({ onGoToLogin, onGoToRegister, onGoToQuickTest }) {
+export default function LandingPage({ onGoToLogin, onGoToRegister }) {
   const { language, toggleLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
 
@@ -66,6 +65,7 @@ export default function LandingPage({ onGoToLogin, onGoToRegister, onGoToQuickTe
 
   // Dynamic Plans & CMS from backend (country/currency auto-detected silently)
   const [plans, setPlans] = useState([]);
+  const [exchangeRateMeta, setExchangeRateMeta] = useState(null);
   const [plansLoading, setPlansLoading] = useState(true);
   const [cmsSections, setCmsSections] = useState({});
 
@@ -111,7 +111,13 @@ export default function LandingPage({ onGoToLogin, onGoToRegister, onGoToQuickTe
     publicApi
       .getPlans(detected.country, detected.currency)
       .then((res) => {
-        if (active) setPlans(res?.plans || []);
+        if (active) {
+          setPlans(res?.plans || []);
+          setExchangeRateMeta({
+            source: res?.exchange_rate_source,
+            asOf: res?.exchange_rate_as_of,
+          });
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -252,7 +258,7 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
 
             {/* Start Free */}
             <button
-              onClick={onGoToQuickTest}
+              onClick={() => onGoToRegister('free')}
               className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md shadow-indigo-600/30 transition-all hover:scale-105"
             >
               {t('landing.nav_start', 'Tester Gratuitement')}
@@ -298,7 +304,7 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
               </button>
 
               <button
-                onClick={onGoToQuickTest}
+                onClick={() => onGoToRegister('free')}
                 className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-600 text-slate-800 dark:text-slate-200 font-bold text-sm shadow-sm flex items-center justify-center space-x-2 transition-all"
               >
                 <Terminal className="h-4 w-4 text-indigo-500" />
@@ -320,91 +326,14 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
                 </button>
               </div>
             </div>
-          </div>
-
-          {/* Interactive Simulation / Live Preview Box */}
-          <div className="mt-14 max-w-5xl mx-auto rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl overflow-hidden text-white">
-            <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/70">
-              <div className="flex items-center space-x-2">
-                <div className="h-3 w-3 rounded-full bg-rose-500/80" />
-                <div className="h-3 w-3 rounded-full bg-amber-500/80" />
-                <div className="h-3 w-3 rounded-full bg-emerald-500/80" />
-                <span className="ml-2 text-xs font-mono text-slate-400">Open Analytics Engine • Live Interactive Simulation</span>
-              </div>
-              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold">
-                API 200 OK • 180ms
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-800">
-              {/* Left Column: Data Sent */}
-              <div className="p-6 space-y-4">
-                <div className="flex items-center justify-between text-xs font-mono text-slate-400">
-                  <span>INPUT: POST /api/v1/analyze/quick</span>
-                  <span className="text-indigo-400">JSON Payload</span>
-                </div>
-                <div className="p-4 rounded-xl bg-slate-950 font-mono text-xs text-slate-300 leading-relaxed overflow-x-auto border border-slate-800/80">
-                  <pre>{`{
-  "label": "ventes-q4-2026",
-  "language": "${language}",
-  "data": [
-    { "date": "2026-11-25", "ca": 14200, "panier": 48.5, "taux_rebond": 0.32 },
-    { "date": "2026-11-26", "ca": 18900, "panier": 54.0, "taux_rebond": 0.28 },
-    { "date": "2026-11-27", "ca": 22100, "panier": 59.2, "taux_rebond": 0.22 }
-  ]
-}`}</pre>
-                </div>
-                <div className="text-[11px] text-slate-400 flex items-center gap-2">
-                  <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
-                  <span>Aucun entraînement requis • Typage et détection d'anomalies automatiques</span>
-                </div>
-              </div>
-
-              {/* Right Column: AI & Statistical Insights Output */}
-              <div className="p-6 space-y-4 bg-slate-950/40">
-                <div className="flex items-center justify-between text-xs font-mono text-slate-400">
-                  <span>OUTPUT: Moteur d'Orientation Stratégique</span>
-                  <span className="text-emerald-400">Restitution DG</span>
-                </div>
-
-                <div className="space-y-3">
-                  {/* Executive Summary Card */}
-                  <div className="p-3.5 rounded-xl bg-indigo-950/40 border border-indigo-800/60">
-                    <span className="text-[11px] uppercase font-bold tracking-wider text-indigo-300 block mb-1">
-                      Synthèse Direction Générale
-                    </span>
-                    <p className="text-xs text-slate-200 leading-relaxed">
-                      "Forte accélération du chiffre d'affaires (+55,6%) corrélée à une baisse de 10 points du taux de rebond. Le panier moyen gagne +10,7€, signalant une efficacité accrue du canal d'acquisition."
-                    </p>
-                  </div>
-
-                  {/* Facteurs Causaux & Signaux */}
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                      <span className="text-[10px] text-slate-400 uppercase font-mono block">Facteur Causal Clé</span>
-                      <span className="font-bold text-emerald-400 text-sm mt-0.5 block">+22% Marge nette</span>
-                      <span className="text-[10px] text-slate-400">Lié au panier moyen</span>
-                    </div>
-                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                      <span className="text-[10px] text-slate-400 uppercase font-mono block">Point de Vigilance</span>
-                      <span className="font-bold text-amber-400 text-sm mt-0.5 block">Stock tampon</span>
-                      <span className="text-[10px] text-slate-400">Risque rupture J+5</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="pt-2 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-400">Généré instantanément</span>
-                  <button 
-                    onClick={onGoToQuickTest}
-                    className="text-xs font-bold text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition-colors"
-                  >
-                    <span>Lancer une analyse avec vos données</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
+            {exchangeRateMeta?.source && (
+              <p className="pt-2 text-[10px] text-slate-400 text-center">
+                {language === 'fr' ? 'Taux de référence' : 'Reference rate'} · {exchangeRateMeta.source}
+                {exchangeRateMeta.asOf
+                  ? ` · ${new Date(exchangeRateMeta.asOf).toLocaleDateString(language === 'fr' ? 'fr-FR' : 'en-US')}`
+                  : ''}
+              </p>
+            )}
           </div>
         </div>
       </section>
@@ -879,7 +808,7 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
               {cms('cta_final', 'title', t('landing.cta_banner_title', 'Prêt à transformer vos données en leviers de croissance ?'))}
             </h3>
             <p className="text-sm text-slate-300 max-w-xl mx-auto mt-3">
-              {cms('cta_final', 'subtitle', t('landing.cta_banner_subtitle', 'Créez votre compte en 1 minute ou testez directement avec vos fichiers sans inscription.'))}
+              {cms('cta_final', 'subtitle', t('landing.cta_banner_subtitle', 'Créez votre compte en 1 minute et connectez vos données en quelques étapes.'))}
             </p>
 
             <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
@@ -888,12 +817,6 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
                 className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-lg shadow-indigo-600/40 transition-all hover:scale-105"
               >
                 {t('landing.cta_banner_btn', 'Créer mon Espace Entreprise')}
-              </button>
-              <button
-                onClick={onGoToQuickTest}
-                className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700 transition-colors"
-              >
-                {t('landing.cta_test', 'Tester le Moteur en Direct')}
               </button>
             </div>
           </div>

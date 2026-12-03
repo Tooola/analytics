@@ -41,6 +41,58 @@ def ensure_saas_schema(engine: Engine) -> None:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN organization_id VARCHAR(36)"))
             logger.info("Added column organization_id to %s", table)
 
+    # Master operator e-mails are nullable for existing accounts. The admin
+    # can be assigned an address later without rebuilding the users table.
+    user_cols = _get_columns(engine, "users")
+    if user_cols and "email" not in user_cols:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(255)"))
+        logger.info("Added nullable email column to users")
+    if _get_columns(engine, "users"):
+        with engine.begin() as conn:
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
+
+    currency_cols = _get_columns(engine, "currency_rates")
+    if currency_cols:
+        currency_additions = {
+            "rate_source": "VARCHAR(80) NOT NULL DEFAULT 'seed'",
+            "rate_as_of": "TIMESTAMP NULL",
+            "is_manual_override": "BOOLEAN NOT NULL DEFAULT FALSE",
+        }
+        for column, sql_type in currency_additions.items():
+            if column not in currency_cols:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE currency_rates ADD COLUMN {column} {sql_type}"))
+
+    org_columns = _get_columns(engine, "organizations")
+    if org_columns:
+        org_additions = {
+            "is_archived": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "archived_at": "TIMESTAMP NULL",
+            "deletion_requested_at": "TIMESTAMP NULL",
+            "scheduled_purge_at": "TIMESTAMP NULL",
+        }
+        for column, sql_type in org_additions.items():
+            if column not in org_columns:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE organizations ADD COLUMN {column} {sql_type}"))
+
+    member_columns = _get_columns(engine, "org_members")
+    if member_columns:
+        member_additions = {
+            "account_deletion_requested_at": "TIMESTAMP NULL",
+            "account_purge_after": "TIMESTAMP NULL",
+        }
+        for column, sql_type in member_additions.items():
+            if column not in member_columns:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE org_members ADD COLUMN {column} {sql_type}"))
+
+    session_columns = _get_columns(engine, "org_sessions")
+    if session_columns and "impersonator_username" not in session_columns:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE org_sessions ADD COLUMN impersonator_username VARCHAR(100)"))
+
     # 2. Upgrade v1 stub SaaS tables if they lack v4 columns AND have no tenant data yet
     plan_cols = _get_columns(engine, "plans")
     org_cols = _get_columns(engine, "organizations")

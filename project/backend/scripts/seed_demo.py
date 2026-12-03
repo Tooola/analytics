@@ -19,9 +19,9 @@ Usage (backend démarré sur 127.0.0.1:8000) :
     .venv/Scripts/python.exe scripts/seed_demo.py
 
 Idempotent : les applications/datasets déjà présents sont ignorés ; les clés
-API rencontrées sont conservées. Sortie : frontend/public/demo-samples.json
-(non versionné — clés locales de démo) consommé par la page « Exécution
-d'Analyse » du dashboard pour pré-remplir données + clé à la sélection.
+API rencontrées sont conservées. Sortie : backend/.demo-samples.json
+(non versionné — clés locales de démo, HORS dossier public pour ne jamais
+être servi aux visiteurs).
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from pathlib import Path
 # Configurable target URL (local dev, cPanel, or remote production)
 DEFAULT_URL = os.environ.get("API_BASE_URL", "http://127.0.0.1:8000")
 BASE_URL = sys.argv[1].rstrip("/") if len(sys.argv) > 1 and sys.argv[1].startswith("http") else DEFAULT_URL.rstrip("/")
-OUT_FILE = Path(__file__).resolve().parents[2] / "frontend" / "public" / "demo-samples.json"
+OUT_FILE = Path(__file__).resolve().parents[1] / ".demo-samples.json"
 M12 = [f"2025-{m:02d}" for m in range(1, 13)]
 
 

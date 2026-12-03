@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,6 +35,7 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     api_host: str = "0.0.0.0"
     api_port: int = 8000
+    frontend_url: str = "http://127.0.0.1:5173"
 
     # Security
     # IMPORTANT: override this secret in production — never use the default.
@@ -59,6 +61,7 @@ class Settings(BaseSettings):
     # Password must be set in production; login stays disabled without it.
     dashboard_admin_username: str | None = None
     dashboard_admin_password: str | None = None
+    dashboard_admin_email: str | None = None
     dashboard_token_expire_minutes: int = 720  # 12h
     # Login brute-force protection (attempts/minute per client bucket).
     # The test suite raises this so fixtures never trip the limiter.
@@ -98,13 +101,20 @@ class Settings(BaseSettings):
     # Payment Providers (overridable via Master Admin platform_settings)
     paypal_enabled: bool = True
     paypal_client_id: str = ""
-    paypal_secret: str = ""
+    paypal_secret: str = Field(
+        default="",
+        validation_alias=AliasChoices("PAYPAL_SECRET", "PAYPAL_CLIENT_SECRET"),
+    )
     paypal_mode: str = "sandbox"
+    paypal_url: str = ""
+    paypal_webhook_id: str = ""
     pawapay_enabled: bool = True
     pawapay_api_url: str = ""
     pawapay_api_key: str = ""
     pawapay_webhook_secret: str = ""
-    sandbox_checkout_enabled: bool = True
+    # Never allow paid plans to be activated for free by default, especially
+    # on production deployments. Enable explicitly through Master Admin.
+    sandbox_checkout_enabled: bool = False
 
     from pydantic import model_validator
 

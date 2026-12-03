@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import jwt as pyjwt
+from datetime import datetime, timezone
 from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import decode_client_token, decode_dashboard_token
-from app.models import Application, OrgMember, Organization, OrgStatus, User
+from app.models import Application, EmailOtp, OrgMember, Organization, OrgSession, OrgStatus, User
 from app.repositories.application_repo import ApplicationRepository
+from app.services.quota_service import process_due_scheduled_plan_change
 
 
 def get_pagination(skip: int = 0, limit: int = 100) -> dict:
@@ -130,12 +132,42 @@ def require_client_member(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Compte membre introuvable ou désactivé.",
         )
+    _validate_client_session(db, payload, member)
     org = db.get(Organization, member.org_id)
-    if not org or org.is_suspended or org.status == OrgStatus.suspended:
+    if not org:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Organisation suspendue. Veuillez contacter ITTIQ.",
+            detail="Organisation introuvable.",
         )
+    now = datetime.now(timezone.utc)
+    if member.account_purge_after:
+        purge_after = member.account_purge_after
+        if purge_after.tzinfo is None:
+            purge_after = purge_after.replace(tzinfo=timezone.utc)
+        if purge_after <= now:
+            db.query(EmailOtp).filter(EmailOtp.member_id == member.id).delete(synchronize_session=False)
+            db.query(OrgSession).filter(OrgSession.member_id == member.id).delete(synchronize_session=False)
+            db.delete(member)
+            db.commit()
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Le compte membre a été fermé.")
+    if org.deletion_requested_at and org.scheduled_purge_at:
+        purge_after = org.scheduled_purge_at
+        if purge_after.tzinfo is None:
+            purge_after = purge_after.replace(tzinfo=timezone.utc)
+        if purge_after <= now:
+            org.is_archived = True
+            org.archived_at = org.archived_at or now
+            db.commit()
+    elif org.deletion_requested_at and not org.scheduled_purge_at:
+        org.is_archived = True
+        org.archived_at = org.archived_at or now
+        db.commit()
+    if org.is_archived or org.is_suspended or org.status == OrgStatus.suspended:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Organisation suspendue ou en cours de fermeture. Veuillez contacter ITTIQ.",
+        )
+    process_due_scheduled_plan_change(db, org)
     return member, org
 
 
@@ -150,3 +182,86 @@ def require_verified_client(
         )
     return member, org
 
+
+def require_active_client(
+    deps: tuple[OrgMember, Organization] = Depends(require_verified_client),
+) -> tuple[OrgMember, Organization]:
+    member, org = deps
+    if not org.onboarding_completed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Onboarding incomplet. Veuillez choisir un forfait.",
+        )
+    return member, org
+
+
+def optional_client_member(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> tuple[OrgMember, Organization] | None:
+    """Resolve client member + organization if Authorization holds a client JWT."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        payload = decode_client_token(token)
+    except pyjwt.PyJWTError:
+        return None
+    member = db.get(OrgMember, str(payload.get("sub", "")))
+    if not member or not member.is_active or not member.email_verified:
+        return None
+    try:
+        _validate_client_session(db, payload, member)
+    except HTTPException:
+        return None
+    org = db.get(Organization, member.org_id)
+    if not org or not member.is_active:
+        return None
+    now = datetime.now(timezone.utc)
+    if org.deletion_requested_at and org.scheduled_purge_at:
+        purge_after = org.scheduled_purge_at
+        if purge_after.tzinfo is None:
+            purge_after = purge_after.replace(tzinfo=timezone.utc)
+        if purge_after <= now:
+            org.is_archived = True
+            org.archived_at = org.archived_at or now
+            db.commit()
+    elif org.deletion_requested_at and not org.scheduled_purge_at:
+        org.is_archived = True
+        org.archived_at = org.archived_at or now
+        db.commit()
+    if org.is_archived or org.is_suspended or org.status == OrgStatus.suspended:
+        return None
+    process_due_scheduled_plan_change(db, org)
+    return member, org
+
+
+def _validate_client_session(db: Session, payload: dict, member: OrgMember) -> None:
+    """Validate revocable session IDs on new tokens; legacy tokens remain valid until expiry."""
+    session_id = payload.get("jti")
+    if not session_id:
+        return
+    session = (
+        db.query(OrgSession)
+        .filter(
+            OrgSession.session_id == str(session_id),
+            OrgSession.member_id == member.id,
+            OrgSession.revoked_at.is_(None),
+        )
+        .first()
+    )
+    if not session:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session révoquée ou inconnue.")
+    now = datetime.now(timezone.utc)
+    expires_at = session.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= now:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expirée.")
+
+    last_seen = session.last_seen_at
+    if last_seen.tzinfo is None:
+        last_seen = last_seen.replace(tzinfo=timezone.utc)
+    if (now - last_seen).total_seconds() >= 300:
+        session.last_seen_at = now
+        db.commit()

@@ -20,7 +20,11 @@ export function ClientAuthProvider({ children }) {
       const data = await clientApi.me();
       setSession(data);
       return data;
-    } catch {
+    } catch (error) {
+      if (error?.status === 401 || error?.status === 403) {
+        clientApi.clearToken();
+        setTokenState('');
+      }
       setSession(null);
       return null;
     } finally {
@@ -50,6 +54,7 @@ export function ClientAuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(() => {
+    clientApi.revokeCurrentSession().catch(() => {});
     clientApi.clearToken();
     setTokenState('');
     setSession(null);

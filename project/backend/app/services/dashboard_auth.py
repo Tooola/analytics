@@ -17,13 +17,24 @@ def ensure_dashboard_users(db: Session) -> list[str]:
     """
     username = (settings.dashboard_admin_username or "").strip()
     password = settings.dashboard_admin_password or ""
+    email = (settings.dashboard_admin_email or "").strip().lower() or None
     created = []
     if username and password:
         repo = UserRepository(db)
-        if repo.get_by_username(username) is None:
-            repo.create_user(username, password, role="superadmin")
+        user = repo.get_by_username(username)
+        if user is None:
+            repo.create_user(username, password, role="superadmin", email=email)
             logger.info("Dashboard superadmin user seeded: %s", username)
             created.append(username)
+        elif email and not user.email:
+            user.email = email
+            db.commit()
+            logger.info("Configured e-mail for dashboard superadmin: %s", username)
+        if not (email or (user and user.email)):
+            logger.warning(
+                "Master OTP login is unavailable for %s until DASHBOARD_ADMIN_EMAIL is configured.",
+                username,
+            )
 
     # Ensure system app and dataset for Quick Tests exist
     ensure_system_quick_test_entities(db)
@@ -61,4 +72,3 @@ def ensure_system_quick_test_entities(db: Session) -> tuple[str, str]:
 
     db.commit()
     return app.id, dataset.id
-

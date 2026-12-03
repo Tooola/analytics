@@ -3,8 +3,11 @@ deployment:
   tasks:
     - export DEPLOYPATH=/home/jolasun/api.ainalytics.j-ola-sun.com
     - /bin/cp -R project/backend/app $DEPLOYPATH/
+    - /bin/cp -R project/backend/alembic $DEPLOYPATH/
+    - /bin/cp project/backend/alembic.ini $DEPLOYPATH/
     - /bin/cp project/backend/passenger_wsgi.py $DEPLOYPATH/
-    - /bin/cp project/backend/migrate_db.py $DEPLOYPATH/
     - /bin/cp project/backend/requirements.txt $DEPLOYPATH/
+    - /bin/rm -f $DEPLOYPATH/migrate_db.py
+    - /bin/find $DEPLOYPATH -name __pycache__ -type d -prune -exec /bin/rm -rf {} +
     - /bin/mkdir -p $DEPLOYPATH/tmp
     - /bin/touch $DEPLOYPATH/tmp/restart.txt

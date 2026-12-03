@@ -205,7 +205,7 @@ def get_enabled_payment_methods(db: Session) -> list[dict[str, Any]]:
                 "badge": "Mobile Money",
             }
         )
-    if get_bool(db, "payment", "sandbox_checkout_enabled", True):
+    if get_bool(db, "payment", "sandbox_checkout_enabled", False):
         methods.append(
             {
                 "id": "sandbox",

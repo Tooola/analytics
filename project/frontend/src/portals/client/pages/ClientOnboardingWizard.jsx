@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   ArrowLeft,
@@ -30,15 +31,22 @@ import { useClientAuth } from '../ClientAuthContext';
 export default function ClientOnboardingWizard({ onCompleted, onBackToLanding }) {
   const { language, toggleLanguage, t } = useLanguage();
   const { applyAuthData, logout } = useClientAuth();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const paymentReturnHandled = useRef(false);
+  const onboardingLoaded = useRef(false);
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [pendingPaymentRef, setPendingPaymentRef] = useState('');
 
   const [step, setStep] = useState(4);
   const [org, setOrg] = useState(null);
   const [plans, setPlans] = useState([]);
   const [paymentMethods, setPaymentMethods] = useState([]);
+  const [exchangeRateMeta, setExchangeRateMeta] = useState(null);
 
   const [selectedSlug, setSelectedSlug] = useState('free');
   const [billingCycle, setBillingCycle] = useState('monthly');
@@ -46,49 +54,130 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
 
   const [selectedProvider, setSelectedProvider] = useState('sandbox');
   const [momoPhone, setMomoPhone] = useState('');
+  const [pendingProvider, setPendingProvider] = useState('');
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    clientApi
-      .getOnboardingState()
-      .then((data) => {
+    const loadOnboarding = async () => {
+      if (onboardingLoaded.current) return;
+      setLoading(true);
+      try {
+        const data = await clientApi.getOnboardingState();
         if (!active) return;
+        onboardingLoaded.current = true;
         setOrg(data.org);
         setPlans(data.plans || []);
         setPaymentMethods(data.payment_methods || []);
+        setExchangeRateMeta({
+          source: data.exchange_rate_source,
+          asOf: data.exchange_rate_as_of,
+        });
         setMomoPhone(data.org?.phone || '');
 
         const intended = data.org?.intended_plan_slug;
         const intendedCycle = data.org?.intended_billing_cycle || 'monthly';
         setBillingCycle(intendedCycle);
+        setStep(data.org?.onboarding_step >= 5 ? 5 : 4);
 
         if (intended && (data.plans || []).some((p) => p.slug === intended)) {
           setSelectedSlug(intended);
+          const plan = data.plans.find((p) => p.slug === intended);
+          if (plan && !plan.is_free) {
+            const price = intendedCycle === 'yearly' ? plan.yearly_price * 12 : plan.monthly_price;
+            setCheckout({
+              plan,
+              billing_cycle: intendedCycle,
+              total_amount: price,
+              total_usd:
+                intendedCycle === 'yearly'
+                  ? plan.yearly_price_usd * 12
+                  : plan.monthly_price_usd,
+              currency: plan.currency,
+              symbol: plan.currency_symbol,
+              decimals: plan.currency_decimals,
+            });
+          }
         } else {
           const starter = (data.plans || []).find((p) => p.slug === 'starter');
           setSelectedSlug(starter ? 'starter' : (data.plans?.[0]?.slug || 'free'));
         }
 
         if ((data.payment_methods || []).length > 0) {
-          const hasSandbox = data.payment_methods.find((m) => m.id === 'sandbox');
-          setSelectedProvider(hasSandbox ? 'sandbox' : data.payment_methods[0].id);
+          const preferredMethod = data.payment_methods.find((m) => m.id === (data.org?.country === 'BJ' ? 'pawapay' : 'paypal'))
+            || data.payment_methods.find((m) => m.id === 'pawapay')
+            || data.payment_methods[0];
+          setSelectedProvider(preferredMethod.id);
+        }
+
+        if (!paymentReturnHandled.current) {
+          const returnedVia = searchParams.get('payment');
+          const paypalOrder = searchParams.get('token');
+          const storedRef = sessionStorage.getItem('oak_pending_onboarding_payment');
+          let result = null;
+
+          if (returnedVia === 'cancelled') {
+            paymentReturnHandled.current = true;
+            sessionStorage.removeItem('oak_pending_onboarding_payment');
+            setPendingPaymentRef('');
+            setError(
+              language === 'fr'
+                ? 'Paiement annulé. Aucun forfait n’a été activé.'
+                : 'Payment cancelled. No plan was activated.'
+            );
+          } else if (returnedVia === 'paypal' && paypalOrder) {
+            paymentReturnHandled.current = true;
+            setPendingProvider('paypal');
+            setPendingPaymentRef(paypalOrder);
+            result = await clientApi.captureOnboardingPaypal(paypalOrder);
+          } else if (returnedVia === 'pawapay' && (searchParams.get('depositId') || storedRef)) {
+            paymentReturnHandled.current = true;
+            setPendingProvider('pawapay');
+            const providerRef = searchParams.get('depositId') || storedRef;
+            setPendingPaymentRef(providerRef);
+            result = await clientApi.getOnboardingPaymentStatus(providerRef);
+          }
+
+          if (result?.completed) {
+            sessionStorage.removeItem('oak_pending_onboarding_payment');
+            applyAuthData(result);
+            onCompleted?.();
+          } else if (result?.status === 'pending') {
+            setStep(5);
+            setPendingPaymentRef(result.provider_ref || paypalOrder || storedRef || '');
+            setError(
+              language === 'fr'
+                ? 'Paiement en attente de confirmation. Vérifiez son statut dans quelques instants.'
+                : 'Payment is awaiting confirmation. Check its status again shortly.'
+            );
+          } else if (result?.status === 'failed') {
+            sessionStorage.removeItem('oak_pending_onboarding_payment');
+            setPendingPaymentRef('');
+            setError(
+              language === 'fr'
+                ? 'Paiement annulé ou non finalisé. Aucun forfait n’a été activé.'
+                : 'Payment cancelled or not completed. No plan was activated.'
+            );
+          }
+
+          if (returnedVia) {
+            navigate(location.pathname, { replace: true });
+          }
         }
 
         if (data.org?.onboarding_completed) {
-          onCompleted && onCompleted();
+          onCompleted?.();
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         if (active) setError(err.message || 'Impossible de charger votre onboarding.');
-      })
-      .finally(() => {
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    };
+    loadOnboarding();
     return () => {
       active = false;
     };
-  }, [onCompleted]);
+  }, [onCompleted, searchParams, applyAuthData, language, navigate, location.pathname]);
 
   const activePlan = plans.find((p) => p.slug === selectedSlug) || plans[0];
 
@@ -102,7 +191,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
       if (res.completed) {
         sessionStorage.removeItem('oak_intended_plan');
         sessionStorage.removeItem('oak_intended_cycle');
-        onCompleted && onCompleted();
+        onCompleted?.();
       } else {
         setCheckout(res.checkout);
         if (res.payment_methods) setPaymentMethods(res.payment_methods);
@@ -127,12 +216,65 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
         provider: selectedProvider,
         phone: momoPhone.trim() || org?.phone || null,
       });
-      applyAuthData(res);
-      sessionStorage.removeItem('oak_intended_plan');
-      sessionStorage.removeItem('oak_intended_cycle');
-      onCompleted && onCompleted();
+      if (res.completed) {
+        applyAuthData(res);
+        sessionStorage.removeItem('oak_pending_onboarding_payment');
+        sessionStorage.removeItem('oak_intended_plan');
+        sessionStorage.removeItem('oak_intended_cycle');
+        onCompleted?.();
+      } else if (res.checkout_url) {
+        if (res.provider_ref) {
+          sessionStorage.setItem('oak_pending_onboarding_payment', res.provider_ref);
+          setPendingPaymentRef(res.provider_ref);
+          setPendingProvider(res.provider);
+        }
+        window.location.assign(res.checkout_url);
+      } else {
+        setError(
+          language === 'fr'
+            ? 'La passerelle n’a pas fourni de lien de paiement. Vérifiez la configuration ou réessayez.'
+            : 'The payment provider did not return a checkout link. Check its configuration or try again.'
+        );
+      }
     } catch (err) {
       setError(err.message || 'Le paiement a échoué.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCheckPayment = async () => {
+    if (!pendingPaymentRef) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      const result =
+        pendingProvider === 'paypal'
+          ? await clientApi.captureOnboardingPaypal(pendingPaymentRef)
+          : await clientApi.getOnboardingPaymentStatus(pendingPaymentRef);
+      if (result.completed) {
+        applyAuthData(result);
+        sessionStorage.removeItem('oak_pending_onboarding_payment');
+        sessionStorage.removeItem('oak_intended_plan');
+        sessionStorage.removeItem('oak_intended_cycle');
+        onCompleted?.();
+      } else if (result.status === 'failed') {
+        sessionStorage.removeItem('oak_pending_onboarding_payment');
+        setPendingPaymentRef('');
+        setError(
+          language === 'fr'
+            ? 'Le paiement a échoué. Vous pouvez réessayer.'
+            : 'Payment failed. You can try again.'
+        );
+      } else {
+        setError(
+          language === 'fr'
+            ? 'Le paiement est toujours en attente de confirmation.'
+            : 'Payment is still awaiting confirmation.'
+        );
+      }
+    } catch (err) {
+      setError(err.message || 'Impossible de vérifier le paiement.');
     } finally {
       setSubmitting(false);
     }
@@ -177,7 +319,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
           <button
             onClick={() => {
               logout();
-              onBackToLanding && onBackToLanding();
+              onBackToLanding?.();
             }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-500 hover:text-rose-600 transition-colors"
           >
@@ -226,6 +368,23 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
             <span>{error}</span>
           </div>
         )}
+        {pendingPaymentRef && step === 5 && (
+          <div className="max-w-3xl mx-auto mb-6 flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900">
+            <p className="text-xs text-amber-800 dark:text-amber-200">
+              {language === 'fr'
+                ? 'Une confirmation de paiement est attendue. Vous pouvez vérifier à nouveau son statut.'
+                : 'Payment confirmation is pending. You can check its status again.'}
+            </p>
+            <button
+              type="button"
+              onClick={handleCheckPayment}
+              disabled={submitting}
+              className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-bold"
+            >
+              {language === 'fr' ? 'Vérifier le paiement' : 'Check payment'}
+            </button>
+          </div>
+        )}
 
         {/* ================= STEP 4 : CHOOSE YOUR PLAN ================= */}
         {step === 4 && (
@@ -238,6 +397,14 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                 {t('onboarding.step4_subtitle', 'Tarifs affichés automatiquement dans votre devise locale')}{' '}
                 <strong className="text-slate-800 dark:text-white">({org?.currency})</strong>.
               </p>
+              {exchangeRateMeta?.source && (
+                <p className="text-[10px] text-slate-400">
+                  {language === 'fr' ? 'Taux de référence' : 'Reference rate'} · {exchangeRateMeta.source}
+                  {exchangeRateMeta.asOf
+                    ? ` · ${new Date(exchangeRateMeta.asOf).toLocaleDateString(language === 'fr' ? 'fr-FR' : 'en-US')}`
+                    : ''}
+                </p>
+              )}
 
               {/* Billing Cycle Toggle */}
               <div className="pt-2 inline-flex p-1 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">

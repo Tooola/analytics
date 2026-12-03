@@ -9,7 +9,6 @@ import {
 } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import LandingPage from './pages/LandingPage';
-import DemoSandbox from './portals/public/DemoSandbox';
 import QuickTest from './pages/QuickTest';
 import Analytics from './pages/Analytics';
 import History from './pages/History';
@@ -19,10 +18,14 @@ import Login from './pages/Login';
 import ClientLogin from './pages/client/ClientLogin';
 import ClientRegisterWizard from './portals/client/pages/ClientRegisterWizard';
 import ClientOnboardingWizard from './portals/client/pages/ClientOnboardingWizard';
+import ClientInvitationAccept from './portals/client/pages/ClientInvitationAccept';
 import ClientPortalShell from './portals/client/ClientPortalShell';
+import MasterPortalShell from './portals/master/MasterPortalShell';
 import { ClientAuthProvider, useClientAuth } from './portals/client/ClientAuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
+import { ConfirmProvider } from './shared/components/ConfirmDialog';
+import { ToastProvider } from './shared/components/ToastProvider';
 import { api, getAuthToken, clearAuthToken } from './api/client';
 
 /**
@@ -170,19 +173,6 @@ function AppRoutes() {
                 navigate('/app/register');
               }
             }}
-            onGoToQuickTest={() => navigate('/demo')}
-          />
-        }
-      />
-
-      {/* Démo isolée — QuickTest SEUL, ZÉRO Sidebar */}
-      <Route
-        path="/demo"
-        element={
-          <DemoSandbox
-            onBackToLanding={() => navigate('/')}
-            onGoToLogin={() => navigate('/app/login')}
-            onGoToRegister={() => navigate('/app/register')}
           />
         }
       />
@@ -246,6 +236,11 @@ function AppRoutes() {
       />
 
       <Route
+        path="/app/accept-invitation"
+        element={<ClientInvitationAccept />}
+      />
+
+      <Route
         path="/app/onboarding"
         element={
           <ClientOnboardingGuard>
@@ -284,7 +279,7 @@ function AppRoutes() {
         path="/master/*"
         element={
           masterAuthed ? (
-            <MasterDashboardShell
+            <MasterPortalShell
               user={masterUser}
               onLogout={handleMasterLogout}
               onGoToLanding={() => navigate('/')}
@@ -307,7 +302,11 @@ export default function App() {
       <LanguageProvider>
         <ClientAuthProvider>
           <BrowserRouter>
-            <AppRoutes />
+            <ToastProvider>
+              <ConfirmProvider>
+                <AppRoutes />
+              </ConfirmProvider>
+            </ToastProvider>
           </BrowserRouter>
         </ClientAuthProvider>
       </LanguageProvider>

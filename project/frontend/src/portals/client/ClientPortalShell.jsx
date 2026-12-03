@@ -2,12 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
-  Bell,
   Building2,
   ChevronLeft,
   ChevronRight,
   Clock,
   CreditCard,
+  FileText,
   Key,
   LogOut,
   Moon,
@@ -22,15 +22,31 @@ import {
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useClientAuth } from './ClientAuthContext';
-import QuickTest from '../../pages/QuickTest';
 import ClientOverview from './pages/ClientOverview';
 import ClientSettings from './pages/ClientSettings';
+import {
+  OrgAddons,
+  OrgAudit,
+  OrgApps,
+  OrgBilling,
+  OrgHistory,
+  OrgQuickTest,
+  OrgRoles,
+  OrgSubscription,
+  OrgTeam,
+} from './pages/ClientWorkspacePages';
+import { clientApi } from './clientApi';
+import NotificationCenter from '../../shared/components/NotificationCenter';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 export default function ClientPortalShell({ onBackToLanding }) {
   const { language, setLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
-  const { member, org, logout } = useClientAuth();
+  const { member, org, logout, applyAuthData } = useClientAuth();
   const isFr = language === 'fr';
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
 
   const [activeTab, setActiveTab] = useState('home');
   const [settingsSubTab, setSettingsSubTab] = useState('profile');
@@ -38,10 +54,14 @@ export default function ClientPortalShell({ onBackToLanding }) {
   const [collapsed, setCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
+  const [paymentNotice, setPaymentNotice] = useState('');
+  const [pendingClientPaymentRef, setPendingClientPaymentRef] = useState('');
+  const [checkingClientPayment, setCheckingClientPayment] = useState(false);
+  const [toast, setToast] = useState(null);
+  const paymentReturnHandled = useRef(false);
+  const toastTimer = useRef(null);
 
   const searchInputRef = useRef(null);
-  const notifRef = useRef(null);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -52,7 +72,6 @@ export default function ClientPortalShell({ onBackToLanding }) {
       }
       if (e.key === 'Escape') {
         setSearchOpen(false);
-        setNotifOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -60,38 +79,116 @@ export default function ClientPortalShell({ onBackToLanding }) {
   }, []);
 
   useEffect(() => {
-    const onClickOutside = (e) => {
-      if (notifRef.current && !notifRef.current.contains(e.target)) {
-        setNotifOpen(false);
+    const showErrorToast = (event) => {
+      const message = event.detail?.message;
+      if (!message) return;
+      setToast({ message, type: 'error' });
+      window.clearTimeout(toastTimer.current);
+      toastTimer.current = window.setTimeout(() => setToast(null), 6000);
+    };
+    window.addEventListener('oak:client_unauthorized_error', showErrorToast);
+    return () => {
+      window.removeEventListener('oak:client_unauthorized_error', showErrorToast);
+      window.clearTimeout(toastTimer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (paymentReturnHandled.current) return;
+    const payment = searchParams.get('payment');
+    if (!payment) return;
+    paymentReturnHandled.current = true;
+
+    const finishPaymentReturn = async () => {
+      let keepPendingReference = false;
+      const clearPendingPayment = () => {
+        sessionStorage.removeItem('oak_pending_client_payment');
+        sessionStorage.removeItem('oak_pending_client_provider');
+        sessionStorage.removeItem('oak_pending_client_payment_type');
+        setPendingClientPaymentRef('');
+      };
+      try {
+        if (payment === 'cancelled') {
+          clearPendingPayment();
+          setPaymentNotice(isFr ? 'Paiement annulé. Aucun changement de forfait ni add-on n’a été appliqué.' : 'Payment cancelled. No plan or add-on change was applied.');
+          return;
+        }
+        if (payment === 'paypal') {
+          const orderId = searchParams.get('token');
+          if (!orderId) throw new Error(isFr ? 'Référence PayPal manquante.' : 'Missing PayPal order reference.');
+          const result = await clientApi.capturePaypal(orderId);
+          if (result.member && result.org) applyAuthData(result);
+          if (result.status === 'succeeded') {
+            window.dispatchEvent(new CustomEvent('oak:client_payment_updated', { detail: { payment_type: result.payment_type } }));
+            const addon = result.payment_type === 'addon' || sessionStorage.getItem('oak_pending_client_payment_type') === 'addon';
+            setPaymentNotice(addon
+              ? (isFr ? 'Paiement confirmé : votre add-on est activé.' : 'Payment confirmed: your add-on is active.')
+              : (isFr ? 'Paiement confirmé et forfait activé.' : 'Payment confirmed and plan activated.'));
+          } else {
+            setPaymentNotice(isFr ? 'Le paiement n’a pas été confirmé. Vous pouvez réessayer depuis Abonnement.' : 'Payment was not confirmed. You can try again from Subscription.');
+          }
+        } else if (payment === 'pawapay') {
+          const providerRef = searchParams.get('depositId') || sessionStorage.getItem('oak_pending_client_payment');
+          if (!providerRef) throw new Error(isFr ? 'Référence PawaPay introuvable.' : 'PawaPay reference not found.');
+          const result = await clientApi.getPaymentStatus(providerRef);
+          if (result.status === 'pending') {
+            keepPendingReference = true;
+            setPendingClientPaymentRef(providerRef);
+          } else {
+            clearPendingPayment();
+          }
+          setPaymentNotice(
+            result.status === 'succeeded'
+              ? (result.payment_type === 'addon'
+                  ? (isFr ? 'Paiement confirmé : votre add-on est activé.' : 'Payment confirmed: your add-on is active.')
+                  : (isFr ? 'Paiement confirmé et forfait activé.' : 'Payment confirmed and plan activated.'))
+              : result.status === 'pending'
+                ? (isFr ? 'Paiement en attente de confirmation.' : 'Payment is awaiting confirmation.')
+                : (isFr ? 'Paiement annulé ou non finalisé. Aucun changement n’a été appliqué.' : 'Payment cancelled or not completed. No changes were applied.')
+          );
+          if (result.status === 'succeeded' && result.member && result.org) applyAuthData(result);
+          if (result.status === 'succeeded') {
+            window.dispatchEvent(new CustomEvent('oak:client_payment_updated', { detail: { payment_type: result.payment_type } }));
+          }
+        }
+        if (!keepPendingReference) {
+          clearPendingPayment();
+        }
+      } catch (err) {
+        setPaymentNotice(err.message || (isFr ? 'Impossible de vérifier le paiement.' : 'Could not verify payment.'));
+        clearPendingPayment();
+      } finally {
+        navigate(location.pathname, { replace: true });
       }
     };
-    document.addEventListener('mousedown', onClickOutside);
-    return () => document.removeEventListener('mousedown', onClickOutside);
-  }, []);
+    finishPaymentReturn();
+  }, [searchParams, isFr, applyAuthData, navigate, location.pathname]);
 
   const navGroups = useMemo(
     () => [
       {
         title: isFr ? 'PRINCIPAL' : 'MAIN',
         items: [
-          { id: 'home', label: isFr ? 'Tableau de bord' : 'Overview', icon: BarChart3 },
-          { id: 'quick-test', label: isFr ? 'Test Rapide IA' : 'Quick AI Test', icon: Zap },
+          { id: 'home', label: isFr ? 'Tableau de bord' : 'Overview', icon: BarChart3, permission: 'view_dashboard' },
+          { id: 'quick-test', label: isFr ? 'Test Rapide IA' : 'Quick AI Test', icon: Zap, permission: 'use_quick_test' },
         ],
       },
       {
         title: isFr ? 'ESPACE DATA' : 'DATA WORKSPACE',
         items: [
-          { id: 'apps', label: isFr ? 'Applications & Clés' : 'Apps & API Keys', icon: Key, soon: true },
-          { id: 'history', label: isFr ? 'Historique' : 'History', icon: Clock, soon: true },
+          { id: 'apps', label: isFr ? 'Applications & Clés' : 'Apps & API Keys', icon: Key, permission: 'view_api_keys' },
+          { id: 'history', label: isFr ? 'Historique' : 'History', icon: Clock, permission: 'view_history' },
         ],
       },
       {
         title: isFr ? 'ADMINISTRATION' : 'ADMINISTRATION',
         items: [
-          { id: 'team', label: isFr ? 'Équipe & Membres' : 'Team & Members', icon: Users, soon: true },
-          { id: 'subscription', label: isFr ? 'Facturation & Abonnement' : 'Billing & Plan', icon: CreditCard, soon: true },
-          { id: 'addons', label: 'Add-ons', icon: Package, soon: true },
-          { id: 'roles', label: isFr ? 'Rôles & RBAC' : 'Roles & RBAC', icon: Shield, soon: true },
+          { id: 'team', label: isFr ? 'Équipe & Membres' : 'Team & Members', icon: Users, permission: 'view_dashboard' },
+          { id: 'subscription', label: isFr ? 'Abonnement' : 'Subscription', icon: CreditCard, permission: 'view_billing' },
+          { id: 'billing', label: isFr ? 'Facturation' : 'Billing', icon: FileText, permission: 'view_billing' },
+          { id: 'addons', label: 'Add-ons', icon: Package, permission: 'view_billing' },
+          { id: 'roles', label: isFr ? 'Rôles & RBAC' : 'Roles & RBAC', icon: Shield, permission: 'manage_rbac' },
+          { id: 'audit', label: isFr ? 'Journal d’activité' : 'Activity log', icon: FileText, permission: 'view_audit_logs' },
           { id: 'settings', label: isFr ? 'Paramètres' : 'Settings', icon: Settings },
         ],
       },
@@ -99,10 +196,24 @@ export default function ClientPortalShell({ onBackToLanding }) {
     [isFr]
   );
 
-  const flatNavItems = useMemo(
-    () => navGroups.flatMap((g) => g.items),
-    [navGroups]
+  const visibleNavGroups = useMemo(
+    () => navGroups
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((item) => !item.permission || member?.permissions?.[item.permission]),
+      }))
+      .filter((group) => group.items.length > 0),
+    [navGroups, member?.permissions]
   );
+
+  const flatNavItems = useMemo(
+    () => visibleNavGroups.flatMap((g) => g.items),
+    [visibleNavGroups]
+  );
+
+  const currentTab = flatNavItems.some((item) => item.id === activeTab)
+    ? activeTab
+    : flatNavItems[0]?.id || 'settings';
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -116,6 +227,7 @@ export default function ClientPortalShell({ onBackToLanding }) {
   };
 
   const navigateTo = (tabId, subTab = null) => {
+    if (!flatNavItems.some((item) => item.id === tabId)) return;
     setActiveTab(tabId);
     if (tabId === 'settings' && subTab) {
       setSettingsSubTab(subTab);
@@ -123,6 +235,49 @@ export default function ClientPortalShell({ onBackToLanding }) {
     }
     setSearchOpen(false);
     setSearchQuery('');
+  };
+
+  useEffect(() => {
+    const target = searchParams.get('open');
+    if (!target) return;
+    if (target === 'settings-account' && flatNavItems.some((item) => item.id === 'settings')) {
+      setActiveTab('settings');
+      setSettingsSubTab('account');
+      setSettingsNonce((value) => value + 1);
+    } else if (flatNavItems.some((item) => item.id === target)) {
+      setActiveTab(target);
+    }
+    navigate(location.pathname, { replace: true });
+  }, [searchParams, flatNavItems, location.pathname, navigate]);
+
+  const recheckClientPayment = async () => {
+    if (!pendingClientPaymentRef) return;
+    setCheckingClientPayment(true);
+    try {
+      const result = await clientApi.getPaymentStatus(pendingClientPaymentRef);
+      if (result.status === 'pending') {
+        setPaymentNotice(isFr ? 'Paiement toujours en attente de confirmation.' : 'Payment is still awaiting confirmation.');
+        return;
+      }
+      sessionStorage.removeItem('oak_pending_client_payment');
+      sessionStorage.removeItem('oak_pending_client_provider');
+      setPendingClientPaymentRef('');
+      setPaymentNotice(
+        result.status === 'succeeded'
+          ? (result.payment_type === 'addon'
+              ? (isFr ? 'Paiement confirmé : votre add-on est activé.' : 'Payment confirmed: your add-on is active.')
+              : (isFr ? 'Paiement confirmé et forfait activé.' : 'Payment confirmed and plan activated.'))
+          : (isFr ? 'Le paiement a échoué.' : 'Payment failed.')
+      );
+      if (result.status === 'succeeded') {
+        if (result.member && result.org) applyAuthData(result);
+        window.dispatchEvent(new CustomEvent('oak:client_payment_updated', { detail: { payment_type: result.payment_type } }));
+      }
+    } catch (err) {
+      setPaymentNotice(err.message || (isFr ? 'Impossible de vérifier le paiement.' : 'Could not verify payment.'));
+    } finally {
+      setCheckingClientPayment(false);
+    }
   };
 
   const initials = `${(member?.first_name || 'O')[0] || ''}${(member?.last_name || 'A')[0] || ''}`.toUpperCase();
@@ -133,11 +288,20 @@ export default function ClientPortalShell({ onBackToLanding }) {
         : 'ORGANIZATION OWNER'
       : String(member?.role || 'MEMBER').toUpperCase();
 
-  const used = org?.requests_this_month ?? 0;
-  const maxReq = org?.max_requests ?? 50;
-
   return (
     <div className="min-h-screen bg-slate-50/80 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
+      {toast && (
+        <div role="alert" className={`fixed right-4 top-4 z-[100] max-w-md rounded-xl border px-4 py-3 text-sm shadow-xl ${
+          toast.type === 'error'
+            ? 'border-red-200 bg-white text-red-800 dark:border-red-900 dark:bg-slate-900 dark:text-red-200'
+            : 'border-emerald-200 bg-white text-emerald-800 dark:border-emerald-900 dark:bg-slate-900 dark:text-emerald-200'
+        }`}>
+          <div className="flex items-start gap-3">
+            <span className="min-w-0 flex-1">{toast.message}</span>
+            <button type="button" onClick={() => setToast(null)} aria-label={isFr ? 'Fermer' : 'Dismiss'} className="font-bold opacity-60 hover:opacity-100">×</button>
+          </div>
+        </div>
+      )}
       {/* Categorized Collapsible Client Sidebar */}
       <aside
         className={`${
@@ -174,7 +338,7 @@ export default function ClientPortalShell({ onBackToLanding }) {
 
           {/* Grouped Navigation */}
           <nav className="space-y-5">
-            {navGroups.map((group) => (
+            {visibleNavGroups.map((group) => (
               <div key={group.title} className="space-y-1">
                 {!collapsed && (
                   <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">
@@ -183,7 +347,7 @@ export default function ClientPortalShell({ onBackToLanding }) {
                 )}
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const active = activeTab === item.id;
+                  const active = currentTab === item.id;
                   return (
                     <button
                       key={item.id}
@@ -203,11 +367,6 @@ export default function ClientPortalShell({ onBackToLanding }) {
                         />
                         {!collapsed && <span className="truncate">{item.label}</span>}
                       </span>
-                      {!collapsed && item.soon && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-400 font-mono shrink-0">
-                          Lot 4
-                        </span>
-                      )}
                     </button>
                   );
                 })}
@@ -278,9 +437,6 @@ export default function ClientPortalShell({ onBackToLanding }) {
                           <Icon className="h-3.5 w-3.5 text-indigo-500" />
                           <span className="font-medium">{item.label}</span>
                         </span>
-                        {item.soon && (
-                          <span className="text-[10px] font-mono text-slate-400">Lot 4</span>
-                        )}
                       </button>
                     );
                   })
@@ -319,36 +475,7 @@ export default function ClientPortalShell({ onBackToLanding }) {
               ))}
             </div>
 
-            {/* Notification Bell Popover */}
-            <div className="relative" ref={notifRef}>
-              <button
-                onClick={() => setNotifOpen((o) => !o)}
-                className="relative p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-              >
-                <Bell className="h-4 w-4" />
-                <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-indigo-600" />
-              </button>
-
-              {notifOpen && (
-                <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-4 space-y-3 z-30">
-                  <p className="text-xs font-bold text-slate-900 dark:text-white">
-                    {isFr ? 'Notifications & État' : 'Notifications & Status'}
-                  </p>
-                  <div className="space-y-2 text-xs">
-                    <div className="p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900">
-                      <p className="font-semibold text-indigo-900 dark:text-indigo-200">
-                        {isFr ? 'Espace organisation prêt' : 'Organization workspace ready'}
-                      </p>
-                      <p className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80 mt-0.5">
-                        {isFr
-                          ? `Plan ${org?.plan_slug?.toUpperCase()} actif (${used}/${maxReq < 0 ? '∞' : maxReq} req).`
-                          : `${org?.plan_slug?.toUpperCase()} plan active (${used}/${maxReq < 0 ? '∞' : maxReq} req).`}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+            <NotificationCenter api={clientApi} onNavigate={(tabId) => navigateTo(tabId)} />
 
             {/* User Profile Pill */}
             <button
@@ -372,19 +499,41 @@ export default function ClientPortalShell({ onBackToLanding }) {
 
         {/* Main Workspace Canvas */}
         <main className="flex-1 p-6 sm:p-8 overflow-y-auto">
-          {activeTab === 'home' && <ClientOverview onNavigateTab={navigateTo} />}
+          {paymentNotice && (
+            <div className="max-w-7xl mx-auto mb-4 p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-700 dark:text-indigo-300 flex items-center justify-between gap-3">
+              <span>{paymentNotice}</span>
+              <div className="flex items-center gap-3">
+                {pendingClientPaymentRef && (
+                  <button disabled={checkingClientPayment} onClick={recheckClientPayment} className="font-bold disabled:opacity-50">
+                    {checkingClientPayment ? (isFr ? 'Vérification…' : 'Checking…') : (isFr ? 'Vérifier à nouveau' : 'Check again')}
+                  </button>
+                )}
+                <button onClick={() => setPaymentNotice('')} className="font-bold">{isFr ? 'Fermer' : 'Dismiss'}</button>
+              </div>
+            </div>
+          )}
+          {currentTab === 'home' && <ClientOverview onNavigateTab={navigateTo} />}
 
-          {activeTab === 'quick-test' && <QuickTest currentUser={member} />}
+          {currentTab === 'quick-test' && <OrgQuickTest />}
+          {currentTab === 'apps' && <OrgApps />}
+          {currentTab === 'history' && <OrgHistory />}
+          {currentTab === 'team' && <OrgTeam />}
+          {currentTab === 'roles' && <OrgRoles />}
+          {currentTab === 'audit' && <OrgAudit />}
+          {currentTab === 'subscription' && <OrgSubscription />}
+          {currentTab === 'addons' && <OrgAddons />}
+          {currentTab === 'billing' && <OrgBilling />}
 
-          {activeTab === 'settings' && (
+          {currentTab === 'settings' && (
             <ClientSettings
               initialSubTab={settingsSubTab}
               navNonce={settingsNonce}
+              onSubTabChange={setSettingsSubTab}
               onLogout={handleLogout}
             />
           )}
 
-          {activeTab !== 'home' && activeTab !== 'quick-test' && activeTab !== 'settings' && (
+          {!['home', 'quick-test', 'apps', 'history', 'team', 'roles', 'audit', 'subscription', 'addons', 'billing', 'settings'].includes(currentTab) && (
             <div className="max-w-2xl mx-auto mt-12 p-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-center space-y-3 shadow-xs">
               <div className="h-12 w-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto">
                 <Activity className="h-6 w-6" />

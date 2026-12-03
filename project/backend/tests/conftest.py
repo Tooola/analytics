@@ -16,6 +16,7 @@ os.environ["API_KEY_HASH_SECRET"] = "test-secret"
 # Seeded dashboard admin (login tests) — never a production value
 os.environ["DASHBOARD_ADMIN_USERNAME"] = "admin"
 os.environ["DASHBOARD_ADMIN_PASSWORD"] = "test-dashboard-password"
+os.environ["DASHBOARD_ADMIN_EMAIL"] = "admin@example.com"
 os.environ["DASHBOARD_LOGIN_PER_MINUTE"] = "1000"
 # Consolidated /analyze/multi route tests fire many calls in one minute
 os.environ["ANALYZE_MULTI_PER_MINUTE"] = "1000"

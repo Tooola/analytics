@@ -58,7 +58,7 @@ def register_application() -> str:
             demo_app = repo.get_by_slug(APP_SLUG)
             if demo_app:
                 api_key = repo.regenerate_key(demo_app)
-                print(f"  API Key regenerated: {api_key}")
+                print(f"  API Key regenerated: {api_key[:8]}… (masked)")
                 return api_key
         finally:
             db.close()
@@ -67,7 +67,7 @@ def register_application() -> str:
     data = r.json()
     api_key = data.get("api_key")
     print(f"  Application registered: {data['slug']}")
-    print(f"  API Key: {api_key}")
+    print(f"  API Key: {api_key[:8]}… (masked)")
     return api_key
 
 
@@ -209,7 +209,7 @@ def main() -> None:
     print()
     print("Next steps:")
     print(f"  1. Open the React dashboard: cd frontend && npm run dev (http://localhost:5173)")
-    print(f"  2. Use API key: {api_key}")
+    print(f"  2. Use API key: {api_key[:8]}… (masked — regenerate to display)")
     print(f"  3. Explore Analytics and AI Playground pages")
 
 

@@ -16,22 +16,25 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_client_member
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import create_client_token, hash_password, verify_password
+from app.core.security import hash_password, verify_password
 from app.models import AnalysisRun, Application, Dataset, Insight
 from app.models.saas_master import Plan
 from app.models.saas_tenant import (
     EmailOtp,
     Organization,
+    OrgInvitation,
     OrgMember,
     OrgMemberRole,
+    OrgSession,
     OrgStatus,
 )
 from app.services.currency_country import (
@@ -40,8 +43,15 @@ from app.services.currency_country import (
     validate_country_code,
 )
 from app.services.email_service import send_otp_email
+from app.services.client_sessions import issue_client_session
+from app.services.audit_service import record_org_audit
 from app.services.platform_config import get_int
-from app.services.quota_service import get_effective_limits
+from app.services.quota_service import (
+    DEFAULT_ROLE_PERMISSIONS,
+    get_effective_limits,
+    has_org_permission,
+)
+from app.services.notifications_service import create_notification, notify_master_admins, notify_org_managers
 
 router = APIRouter(prefix="/client/auth", tags=["client-auth"])
 
@@ -100,6 +110,30 @@ class LoginRequest(BaseModel):
     language: str = Field(default="fr", max_length=5)
 
 
+class AcceptInvitationRequest(BaseModel):
+    token: str = Field(..., min_length=20, max_length=256)
+    first_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str = Field(..., min_length=1, max_length=100)
+    password: str = Field(..., min_length=8, max_length=128)
+    accept_terms: bool = False
+
+    @field_validator("password")
+    @classmethod
+    def check_password_strength(cls, value: str) -> str:
+        if (
+            len(value) < 8
+            or not re.search(r"[a-z]", value)
+            or not re.search(r"[A-Z]", value)
+            or not re.search(r"[0-9]", value)
+            or not _SPECIAL_RE.search(value)
+        ):
+            raise ValueError(
+                "Le mot de passe doit contenir au moins 8 caractères, une minuscule, "
+                "une majuscule, un chiffre et un caractère spécial."
+            )
+        return value
+
+
 def _slugify(name: str) -> str:
     slug = re.sub(r"[^\w\s-]", "", name.lower())
     slug = re.sub(r"[\s_-]+", "-", slug).strip("-")
@@ -121,6 +155,12 @@ def _make_unique_slug(db: Session, base_slug: str, ignore_org_id: str | None = N
 
 def _hash_otp(email: str, code: str) -> str:
     payload = f"{settings.api_key_hash_secret}:{email.lower()}:{code}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def hash_invitation_token(token: str) -> str:
+    """Hash invitation bearer tokens before storing them in the database."""
+    payload = f"{settings.api_key_hash_secret}:org-invitation:{token}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -163,6 +203,11 @@ def _create_and_send_otp(
 
 def serialize_client_session(db: Session, member: OrgMember, org: Organization) -> dict[str, Any]:
     limits = get_effective_limits(db, org)
+    role_val = member.role.value if hasattr(member.role, "value") else str(member.role)
+    perms = {
+        k: has_org_permission(db, org.id, role_val, k)
+        for k in DEFAULT_ROLE_PERMISSIONS["owner"].keys()
+    }
     return {
         "member": {
             "id": member.id,
@@ -170,8 +215,11 @@ def serialize_client_session(db: Session, member: OrgMember, org: Organization) 
             "last_name": member.last_name,
             "full_name": member.full_name,
             "email": member.email,
-            "role": member.role.value if hasattr(member.role, "value") else str(member.role),
+            "role": role_val,
+            "permissions": perms,
             "email_verified": member.email_verified,
+            "account_deletion_requested_at": member.account_deletion_requested_at.isoformat() if member.account_deletion_requested_at else None,
+            "account_purge_after": member.account_purge_after.isoformat() if member.account_purge_after else None,
             "created_at": member.created_at.isoformat() if member.created_at else None,
         },
         "org": {
@@ -199,6 +247,12 @@ def serialize_client_session(db: Session, member: OrgMember, org: Organization) 
             "requests_this_month": org.requests_this_month,
             "trial_ends_at": org.trial_ends_at.isoformat() if org.trial_ends_at else None,
             "sub_valid_until": org.sub_valid_until.isoformat() if org.sub_valid_until else None,
+            "scheduled_plan_slug": org.scheduled_plan_slug,
+            "scheduled_billing_cycle": org.scheduled_cycle,
+            "scheduled_effective_at": org.scheduled_at.isoformat() if org.scheduled_at else None,
+            "is_archived": org.is_archived,
+            "deletion_requested_at": org.deletion_requested_at.isoformat() if org.deletion_requested_at else None,
+            "scheduled_purge_at": org.scheduled_purge_at.isoformat() if org.scheduled_purge_at else None,
             "created_at": org.created_at.isoformat() if org.created_at else None,
         },
     }
@@ -355,7 +409,12 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict[str, 
 
 
 @router.post("/verify-otp")
-def verify_otp(body: VerifyOtpRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+def verify_otp(
+    body: VerifyOtpRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
     """Verify the 6-digit OTP code, unlock account, and issue a client JWT."""
     email = body.email.strip().lower()
     code = body.code.strip()
@@ -412,15 +471,32 @@ def verify_otp(body: VerifyOtpRequest, db: Session = Depends(get_db)) -> dict[st
     db.commit()
     db.refresh(member)
     db.refresh(org)
-
-    token, ttl = create_client_token(
-        member.id,
-        org.id,
-        member.email,
-        member.role.value,
-        email_verified=True,
-        onboarding_completed=org.onboarding_completed,
+    notify_master_admins(
+        db,
+        title_fr="Nouvelle organisation vérifiée",
+        title_en="New organization verified",
+        body_fr=f"{org.name} a vérifié son adresse e-mail et peut terminer son inscription.",
+        body_en=f"{org.name} verified its email address and can complete onboarding.",
+        category="organization",
+        action_url="tab:organizations",
+        background_tasks=background_tasks,
     )
+    create_notification(
+        db,
+        target_type="client",
+        target_id=member.id,
+        org_id=org.id,
+        title_fr="Adresse e-mail vérifiée",
+        title_en="Email address verified",
+        body_fr="Votre espace est prêt. Choisissez un forfait pour terminer la configuration.",
+        body_en="Your workspace is ready. Choose a plan to finish setup.",
+        category="account",
+        action_url="/app/onboarding",
+        background_tasks=background_tasks,
+    )
+    db.commit()
+
+    token, ttl = issue_client_session(db, member, org, request)
     session_data = serialize_client_session(db, member, org)
     return {
         "access_token": token,
@@ -469,7 +545,11 @@ def resend_otp(body: ResendOtpRequest, db: Session = Depends(get_db)) -> dict[st
 
 
 @router.post("/login")
-def login(body: LoginRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+def login(
+    body: LoginRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
     """Authenticate an organization member; resumes at OTP or Onboarding if incomplete."""
     email = body.email.strip().lower()
     member = db.query(OrgMember).filter(OrgMember.email == email).first()
@@ -477,10 +557,31 @@ def login(body: LoginRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Email ou mot de passe incorrect.")
     if not member.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Compte désactivé.")
+    now = datetime.now(timezone.utc)
+    if member.account_purge_after:
+        member_purge_after = member.account_purge_after
+        if member_purge_after.tzinfo is None:
+            member_purge_after = member_purge_after.replace(tzinfo=timezone.utc)
+        if member_purge_after <= now:
+            db.query(EmailOtp).filter(EmailOtp.member_id == member.id).delete(synchronize_session=False)
+            db.query(OrgSession).filter(OrgSession.member_id == member.id).delete(synchronize_session=False)
+            db.delete(member)
+            db.commit()
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Le compte membre a été fermé.")
 
     org = db.get(Organization, member.org_id)
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organisation introuvable.")
+    if org.deletion_requested_at and org.scheduled_purge_at:
+        org_purge_after = org.scheduled_purge_at
+        if org_purge_after.tzinfo is None:
+            org_purge_after = org_purge_after.replace(tzinfo=timezone.utc)
+        if org_purge_after <= now:
+            org.is_archived = True
+            org.archived_at = org.archived_at or now
+            db.commit()
+    if org.is_archived:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organisation archivée. Contactez ITTIQ pour une restauration.")
     if org.is_suspended or org.status == OrgStatus.suspended:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organisation suspendue. Contactez ITTIQ.")
 
@@ -498,14 +599,7 @@ def login(body: LoginRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
     db.commit()
     db.refresh(org)
 
-    token, ttl = create_client_token(
-        member.id,
-        org.id,
-        member.email,
-        member.role.value,
-        email_verified=True,
-        onboarding_completed=org.onboarding_completed,
-    )
+    token, ttl = issue_client_session(db, member, org, request)
     session_data = serialize_client_session(db, member, org)
     return {
         "requires_otp": False,
@@ -513,6 +607,109 @@ def login(body: LoginRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
         "token_type": "bearer",
         "expires_in": ttl,
         **session_data,
+    }
+
+
+@router.post("/accept-invitation")
+def accept_invitation(
+    body: AcceptInvitationRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Accept an email invitation and create a verified organization member."""
+    if not body.accept_terms:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Vous devez accepter les Conditions d'Utilisation et la Politique de Confidentialité.",
+        )
+
+    raw_token = body.token.strip()
+    hashed_token = hash_invitation_token(raw_token)
+    invitation = (
+        db.query(OrgInvitation)
+        .filter(OrgInvitation.token.in_([hashed_token, raw_token]))
+        .first()
+    )
+    if not invitation:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation invalide ou introuvable.")
+    if invitation.accepted_at is not None:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="Cette invitation a déjà été utilisée.")
+
+    now = datetime.now(timezone.utc)
+    expires_at = invitation.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= now:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="Cette invitation a expiré.")
+
+    org = db.get(Organization, invitation.org_id)
+    if not org or org.is_suspended or org.status == OrgStatus.suspended:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cette organisation n'est pas disponible.")
+    if not org.onboarding_completed:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="L'organisation n'a pas terminé son onboarding.")
+
+    email = invitation.email.strip().lower()
+    if db.query(OrgMember).filter(OrgMember.email == email).first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cet e-mail possède déjà un compte.")
+
+    limits = get_effective_limits(db, org)
+    active_members = (
+        db.query(func.count(OrgMember.id))
+        .filter(OrgMember.org_id == org.id, OrgMember.is_active == True)  # noqa: E712
+        .scalar()
+        or 0
+    )
+    if limits["max_members"] > 0 and active_members >= limits["max_members"]:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="La limite de membres de l'organisation est atteinte.")
+
+    first_name = body.first_name.strip()
+    last_name = body.last_name.strip()
+    if not first_name or not last_name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Prénom et nom requis.")
+    member = OrgMember(
+        org_id=org.id,
+        first_name=first_name,
+        last_name=last_name,
+        full_name=f"{first_name} {last_name}".strip(),
+        email=email,
+        password_hash=hash_password(body.password),
+        role=invitation.role,
+        email_verified=True,
+        email_verified_at=now,
+        is_active=True,
+        last_login_at=now,
+    )
+    # Migrate invitations created before tokens were hashed at rest.
+    invitation.token = hashed_token
+    invitation.accepted_at = now
+    db.add(member)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cette invitation a déjà été utilisée.") from exc
+
+    db.refresh(member)
+    db.refresh(org)
+    notify_org_managers(
+        db,
+        org.id,
+        title_fr="Un membre a rejoint l’équipe",
+        title_en="A team member joined",
+        body_fr=f"{member.full_name} a accepté l’invitation et rejoint votre organisation.",
+        body_en=f"{member.full_name} accepted the invitation and joined your organization.",
+        category="team",
+        action_url="tab:team",
+        background_tasks=background_tasks,
+    )
+    db.commit()
+    token, ttl = issue_client_session(db, member, org, request)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": ttl,
+        **serialize_client_session(db, member, org),
     }
 
 
@@ -537,6 +734,7 @@ class UpdateProfileRequest(BaseModel):
 @router.patch("/profile")
 def update_profile(
     body: UpdateProfileRequest,
+    request: Request,
     deps: tuple[OrgMember, Organization] = Depends(require_client_member),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -548,15 +746,48 @@ def update_profile(
     member.last_name = last
     member.full_name = f"{first} {last}".strip()
 
-    country = validate_country_code(body.country) if body.country else org.country
+    org_update_requested = any(
+        value is not None
+        for value in (body.country, body.state_region, body.city, body.phone)
+    )
+    role_val = member.role.value if hasattr(member.role, "value") else str(member.role)
+    if org_update_requested and not has_org_permission(db, org.id, role_val, "edit_org_settings"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Permission 'edit_org_settings' requise pour modifier les coordonnées de l'organisation.",
+        )
+
+    try:
+        country = validate_country_code(body.country) if body.country else org.country
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     org.country = country
+    if body.country:
+        org.currency = resolve_currency_for_country(db, country)
     if body.state_region is not None:
         org.state_region = body.state_region.strip() or None
     if body.city is not None:
         org.city = body.city.strip() or None
     if body.phone:
-        org.phone = validate_and_format_phone(body.phone, country)
+        try:
+            org.phone = validate_and_format_phone(body.phone, country)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    changed_fields = ["first_name", "last_name"]
+    if org_update_requested:
+        changed_fields.extend(["organization_location", "organization_phone"])
+    record_org_audit(
+        db,
+        org=org,
+        actor=member,
+        request=request,
+        action="profile.updated",
+        resource_type="profile",
+        resource_id=member.id,
+        summary="Profil membre ou coordonnées de l'organisation mis à jour.",
+        details={"fields": changed_fields},
+    )
     db.commit()
     db.refresh(member)
     db.refresh(org)
@@ -570,6 +801,12 @@ def get_client_overview(
 ) -> dict[str, Any]:
     """Return real organization-scoped overview telemetry for the Client Dashboard."""
     member, org = deps
+    role_val = member.role.value if hasattr(member.role, "value") else str(member.role)
+    if not has_org_permission(db, org.id, role_val, "view_dashboard"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Permission 'view_dashboard' requise pour consulter le tableau de bord.",
+        )
     limits = get_effective_limits(db, org)
 
     apps_count = (

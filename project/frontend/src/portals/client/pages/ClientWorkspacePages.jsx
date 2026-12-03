@@ -1,0 +1,1014 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  Archive,
+  CheckCircle2,
+  ChevronDown,
+  Clock3,
+  Copy,
+  CreditCard,
+  FileText,
+  KeyRound,
+  LoaderCircle,
+  PackagePlus,
+  Plus,
+  RefreshCw,
+  RotateCw,
+  Shield,
+  Users,
+} from 'lucide-react';
+import QuickTest from '../../../pages/QuickTest';
+import BiReport from '../../../components/BiReport';
+import { useLanguage } from '../../../i18n/LanguageContext';
+import { useClientAuth } from '../ClientAuthContext';
+import { clientApi } from '../clientApi';
+import { formatMoney } from '../../../shared/utils/currency';
+import { useConfirm } from '../../../shared/components/ConfirmDialog';
+
+const cardClass =
+  'rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm';
+const inputClass =
+  'w-full px-3 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500';
+
+function PageHeading({ icon: Icon, title, description, action }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
+      <div className="flex items-start gap-3">
+        <div className="h-10 w-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+          <Icon className="h-5 w-5" />
+        </div>
+        <div>
+          <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">{title}</h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{description}</p>
+        </div>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function Notice({ error, children }) {
+  if (!error && !children) return null;
+  return (
+    <div
+      role={error ? 'alert' : 'status'}
+      className={`mb-4 p-3 rounded-xl border text-xs flex items-start gap-2 ${
+        error
+          ? 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
+          : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300'
+      }`}
+    >
+      {error ? <AlertCircle className="h-4 w-4 shrink-0" /> : <CheckCircle2 className="h-4 w-4 shrink-0" />}
+      <span>{error || children}</span>
+    </div>
+  );
+}
+
+function Loading({ label }) {
+  return (
+    <div className={`${cardClass} py-12 flex items-center justify-center gap-2 text-xs text-slate-500`}>
+      <LoaderCircle className="h-4 w-4 animate-spin text-indigo-500" />
+      {label}
+    </div>
+  );
+}
+
+function EmptyState({ children }) {
+  return <div className={`${cardClass} py-12 text-center text-xs text-slate-500`}>{children}</div>;
+}
+
+function humanizeCode(value) {
+  const text = String(value || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[._-]+/g, ' ').trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : '—';
+}
+
+function usePortalCopy() {
+  const { language } = useLanguage();
+  const isFr = language === 'fr';
+  return {
+    isFr,
+    load: isFr ? 'Chargement…' : 'Loading…',
+    refresh: isFr ? 'Actualiser' : 'Refresh',
+    error: isFr ? 'Une erreur est survenue.' : 'Something went wrong.',
+  };
+}
+
+export function OrgQuickTest() {
+  const { member } = useClientAuth();
+  return <QuickTest currentUser={member} apiClient={clientApi} saveLocalHistory={false} />;
+}
+
+export function OrgApps() {
+  const { isFr, load, refresh, error: defaultError } = usePortalCopy();
+  const { member } = useClientAuth();
+  const confirm = useConfirm();
+  const [apps, setApps] = useState([]);
+  const [maxApps, setMaxApps] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [revealedKey, setRevealedKey] = useState('');
+
+  const canCreate = Boolean(member?.permissions?.create_apps);
+  const canRotate = Boolean(member?.permissions?.regenerate_api_keys);
+
+  const loadApps = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await clientApi.getApps();
+      setApps(data.apps || []);
+      setMaxApps(data.max_apps ?? 0);
+    } catch (err) {
+      setError(err.message || defaultError);
+    } finally {
+      setLoading(false);
+    }
+  }, [defaultError]);
+  useEffect(() => {
+    loadApps();
+  }, [loadApps]);
+
+  const create = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await clientApi.createApp({ name, description });
+      setRevealedKey(result.api_key || '');
+      setNotice(isFr ? 'Application créée. Copiez la clé maintenant : elle ne sera plus affichée.' : 'App created. Copy this key now; it will not be shown again.');
+      setName('');
+      setDescription('');
+      await loadApps();
+    } catch (err) {
+      setError(err.message || defaultError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rotate = async (app) => {
+    const accepted = await confirm({
+      title: isFr ? 'Régénérer la clé API ?' : 'Rotate API key?',
+      message: isFr
+        ? `L’ancienne clé de « ${app.name} » sera immédiatement révoquée. Les intégrations qui l’utilisent devront être mises à jour.`
+        : `The old key for “${app.name}” will be revoked immediately. Integrations using it must be updated.`,
+      confirmLabel: isFr ? 'Régénérer la clé' : 'Rotate key',
+      danger: true,
+    });
+    if (!accepted) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await clientApi.rotateAppKey(app.id);
+      setRevealedKey(result.api_key || '');
+      setNotice(isFr ? 'Nouvelle clé créée. Copiez-la maintenant.' : 'New key created. Copy it now.');
+    } catch (err) {
+      setError(err.message || defaultError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (app) => {
+    const accepted = await confirm({
+      title: isFr ? 'Archiver cette application ?' : 'Archive this application?',
+      message: isFr
+        ? `« ${app.name} » sera désactivée; son historique et son emplacement de quota seront conservés.`
+        : `“${app.name}” will be disabled; its history and quota slot will be retained.`,
+      confirmLabel: isFr ? 'Archiver' : 'Archive',
+      danger: true,
+    });
+    if (!accepted) return;
+    setBusy(true);
+    setError('');
+    try {
+      await clientApi.deleteApp(app.id);
+      setNotice(isFr ? 'Application archivée. Son historique et son emplacement de quota sont conservés.' : 'Application archived. Its history and quota slot are retained.');
+      await loadApps();
+    } catch (err) {
+      setError(err.message || defaultError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const restore = async (app) => {
+    setBusy(true);
+    setError('');
+    try {
+      await clientApi.restoreApp(app.id);
+      setNotice(isFr ? 'Application restaurée.' : 'Application restored.');
+      await loadApps();
+    } catch (err) {
+      setError(err.message || defaultError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto">
+      <PageHeading
+        icon={KeyRound}
+        title={isFr ? 'Applications & clés API' : 'Applications & API keys'}
+        description={isFr ? 'Les applications archivées gardent leur historique et continuent de compter dans la limite du forfait.' : 'Archived apps keep their history and still count toward your plan limit.'}
+        action={
+          <button onClick={loadApps} className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">
+            <RefreshCw className="h-3.5 w-3.5" /> {refresh}
+          </button>
+        }
+      />
+      <Notice error={error} />
+      <Notice>{notice}</Notice>
+
+      {revealedKey && (
+        <div className={`${cardClass} mb-5 border-indigo-300 dark:border-indigo-800`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold text-slate-900 dark:text-white">{isFr ? 'Clé API — affichée une seule fois' : 'API key — shown only once'}</p>
+              <code className="block mt-2 break-all text-xs text-indigo-700 dark:text-indigo-300">{revealedKey}</code>
+            </div>
+            <button
+              onClick={() => navigator.clipboard?.writeText(revealedKey)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold"
+            >
+              <Copy className="h-3.5 w-3.5" /> {isFr ? 'Copier' : 'Copy'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {canCreate && (
+        <form onSubmit={create} className={`${cardClass} mb-5 grid grid-cols-1 md:grid-cols-[1fr_1.5fr_auto] gap-3 items-end`}>
+          <label className="text-[11px] font-semibold text-slate-500">
+            {isFr ? 'Nom de l’application' : 'Application name'}
+            <input required minLength={2} maxLength={120} value={name} onChange={(e) => setName(e.target.value)} className={`${inputClass} mt-1`} />
+          </label>
+          <label className="text-[11px] font-semibold text-slate-500">
+            {isFr ? 'Description (facultative)' : 'Description (optional)'}
+            <input maxLength={500} value={description} onChange={(e) => setDescription(e.target.value)} className={`${inputClass} mt-1`} />
+          </label>
+          <button disabled={busy} className="inline-flex justify-center items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 disabled:opacity-50 text-white text-xs font-bold">
+            <Plus className="h-4 w-4" /> {isFr ? 'Créer' : 'Create'}
+          </button>
+        </form>
+      )}
+
+      {loading ? <Loading label={load} /> : apps.length === 0 ? (
+        <EmptyState>{isFr ? 'Aucune application connectée pour le moment.' : 'No applications connected yet.'}</EmptyState>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-[11px] text-slate-500">{apps.length} / {maxApps < 0 ? '∞' : maxApps} {isFr ? 'application(s)' : 'application(s)'}</p>
+          {apps.map((app) => (
+            <div key={app.id} className={`${cardClass} flex flex-wrap items-center justify-between gap-4`}>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">{app.name}</h2>
+                  {app.status === 'archived' && <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[9px] uppercase font-bold text-slate-500">{isFr ? 'Archivée' : 'Archived'}</span>}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">{app.description || (isFr ? 'Sans description' : 'No description')} • {app.slug}</p>
+                <p className="text-[11px] text-slate-400 mt-1">{app.datasets_count} datasets · {app.runs_count} {isFr ? 'analyses' : 'runs'} · {app.has_key ? (isFr ? 'Clé active' : 'Key active') : (isFr ? 'Sans clé' : 'No key')}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                {canRotate && app.status !== 'archived' && (
+                  <button disabled={busy} onClick={() => rotate(app)} title={isFr ? 'Régénérer la clé' : 'Rotate key'} className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-50">
+                    <RotateCw className="h-4 w-4" />
+                  </button>
+                )}
+                {canCreate && app.status === 'archived' && (
+                  <button disabled={busy} onClick={() => restore(app)} className="px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold disabled:opacity-50">
+                    {isFr ? 'Restaurer' : 'Restore'}
+                  </button>
+                )}
+                {canCreate && app.status !== 'archived' && (
+                  <button disabled={busy} onClick={() => remove(app)} title={isFr ? 'Archiver' : 'Archive'} className="p-2 rounded-lg border border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-300 disabled:opacity-50">
+                    <Archive className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function OrgHistory() {
+  const { isFr, load, error: defaultError } = usePortalCopy();
+  const [runs, setRuns] = useState([]);
+  const [historyDays, setHistoryDays] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [selected, setSelected] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    clientApi.getHistory(100).then((data) => {
+      if (!active) return;
+      setRuns(data.runs || []);
+      setHistoryDays(data.history_days ?? 0);
+    }).catch((err) => {
+      if (active) setError(err.message || defaultError);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [defaultError]);
+
+  const openRun = async (id) => {
+    setError('');
+    try {
+      setSelected(await clientApi.getHistoryDetail(id));
+    } catch (err) {
+      setError(err.message || defaultError);
+    }
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto">
+      <PageHeading icon={Clock3} title={isFr ? 'Historique des analyses' : 'Analysis history'} description={isFr ? `Historique isolé à votre organisation${historyDays > 0 ? ` · rétention ${historyDays} jours` : ''}.` : `Organization-scoped history${historyDays > 0 ? ` · ${historyDays}-day retention` : ''}.`} />
+      <Notice error={error} />
+      {loading ? <Loading label={load} /> : runs.length === 0 ? <EmptyState>{isFr ? 'Aucune analyse dans la période conservée.' : 'No analyses in the retained period.'}</EmptyState> : (
+         <div className={`${cardClass} overflow-x-auto`}>
+          <table className="w-full min-w-[640px] text-left text-xs">
+            <thead className="text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800">
+              <tr><th className="pb-3">{isFr ? 'Analyse' : 'Analysis'}</th><th className="pb-3">{isFr ? 'Modules' : 'Modules'}</th><th className="pb-3">{isFr ? 'Lignes' : 'Rows'}</th><th className="pb-3">{isFr ? 'État' : 'Status'}</th><th className="pb-3">{isFr ? 'Date' : 'Date'}</th><th className="pb-3" /></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {runs.map((run) => (
+                <tr key={run.id}>
+                  <td className="py-3 font-semibold text-slate-800 dark:text-slate-200">{run.dataset_name}</td>
+                  <td className="py-3 text-slate-500">{run.analysis_types?.join(', ') || '—'}</td>
+                  <td className="py-3 font-mono">{run.row_count}</td>
+                  <td className="py-3"><span className="px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-800">{run.status}</span></td>
+                  <td className="py-3 text-slate-500">{run.created_at ? new Date(run.created_at).toLocaleString(isFr ? 'fr-FR' : 'en-US') : '—'}</td>
+                  <td className="py-3 text-right"><button onClick={() => openRun(run.id)} className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline">{isFr ? 'Détails' : 'Details'}</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {selected && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 p-2 sm:p-4 flex items-end sm:items-center justify-center" onClick={() => setSelected(null)}>
+          <section className={`${cardClass} max-w-6xl w-full max-h-[96dvh] sm:max-h-[90vh] overflow-auto`} onClick={(e) => e.stopPropagation()}>
+            <div className="sticky top-0 z-10 -mx-5 -mt-5 mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 bg-white/95 px-5 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+              <div><h2 className="font-bold text-slate-900 dark:text-white">{selected.dataset_name}</h2><p className="text-xs text-slate-500 mt-1">{selected.analysis_types?.join(', ')} · {selected.row_count} {isFr ? 'lignes' : 'rows'}</p></div>
+              <button onClick={() => setSelected(null)} className="shrink-0 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-indigo-600 dark:border-slate-700">{isFr ? 'Fermer' : 'Close'}</button>
+            </div>
+            <BiReport
+              report={{
+                ...selected,
+                label: selected.dataset_name,
+                analysis_types: (selected.analysis_types || []).join(','),
+                success: selected.status === 'completed',
+              }}
+              rawData={[]}
+            />
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function OrgAudit() {
+  const { isFr, load, error: defaultError } = usePortalCopy();
+  const [events, setEvents] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    clientApi.getAuditLogs(100)
+      .then((data) => { if (active) setEvents(data.events || []); })
+      .catch((err) => { if (active) setError(err.message || defaultError); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [defaultError]);
+
+  return (
+    <div className="max-w-6xl mx-auto">
+      <PageHeading
+        icon={FileText}
+        title={isFr ? 'Journal d’activité' : 'Organization activity'}
+        description={isFr ? 'Actions importantes effectuées dans votre organisation.' : 'Important actions performed in your organization.'}
+      />
+      <Notice error={error} />
+      {loading ? <Loading label={load} /> : events.length === 0 ? (
+        <EmptyState>{isFr ? 'Aucune activité enregistrée pour le moment.' : 'No activity recorded yet.'}</EmptyState>
+      ) : (
+        <div className="space-y-2">
+          {events.map((event) => (
+            <article key={event.id} className={`${cardClass} flex flex-wrap items-start justify-between gap-3`}>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 dark:text-white">{event.summary}</p>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {event.actor_name} ({event.actor_email}) · {humanizeCode(event.action)} · {humanizeCode(event.resource_type)}
+                  {event.resource_id ? ` #${event.resource_id}` : ''}
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                <p className="text-[10px] text-slate-500">{event.created_at ? new Date(event.created_at).toLocaleString(isFr ? 'fr-FR' : 'en-US') : '—'}</p>
+                {event.ip_address && <p className="text-[10px] text-slate-400 mt-1">{isFr ? 'IP' : 'IP'}: {event.ip_address}</p>}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function OrgTeam() {
+  const { isFr, load, error: defaultError } = usePortalCopy();
+  const { member } = useClientAuth();
+  const confirm = useConfirm();
+  const [team, setTeam] = useState({ members: [], invitations: [], max_members: 0 });
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState('developer');
+  const canInvite = Boolean(member?.permissions?.invite_members);
+  const canEdit = Boolean(member?.permissions?.edit_member_roles);
+
+  const loadTeam = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try { setTeam(await clientApi.getTeam()); }
+    catch (err) { setError(err.message || defaultError); }
+    finally { setLoading(false); }
+  }, [defaultError]);
+  useEffect(() => { loadTeam(); }, [loadTeam]);
+
+  const invite = async (e) => {
+    e.preventDefault();
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await clientApi.inviteMember({ email, role, language: isFr ? 'fr' : 'en' });
+      setEmail('');
+      setNotice(isFr ? 'Invitation envoyée par e-mail.' : 'Invitation sent by email.');
+      await loadTeam();
+    } catch (err) { setError(err.message || defaultError); }
+    finally { setBusy(false); }
+  };
+
+  const updateMember = async (target, changes) => {
+    if (changes.is_active === false) {
+      const accepted = await confirm({
+        title: isFr ? 'Désactiver ce membre ?' : 'Disable this member?',
+        message: isFr
+          ? `${target.full_name} perdra immédiatement l’accès à l’organisation.`
+          : `${target.full_name} will immediately lose access to the organization.`,
+        confirmLabel: isFr ? 'Désactiver' : 'Disable',
+        danger: true,
+      });
+      if (!accepted) return;
+    }
+    setBusy(true); setError('');
+    try { await clientApi.updateMember(target.id, changes); await loadTeam(); }
+    catch (err) { setError(err.message || defaultError); }
+    finally { setBusy(false); }
+  };
+
+  const removeMember = async (target) => {
+    const accepted = await confirm({
+      title: isFr ? 'Retirer ce membre ?' : 'Remove this member?',
+      message: isFr
+        ? `${target.full_name} perdra l’accès à l’organisation.`
+        : `${target.full_name} will lose access to the organization.`,
+      confirmLabel: isFr ? 'Retirer' : 'Remove',
+      danger: true,
+    });
+    if (!accepted) return;
+    setBusy(true); setError('');
+    try { await clientApi.deleteMember(target.id); await loadTeam(); }
+    catch (err) { setError(err.message || defaultError); }
+    finally { setBusy(false); }
+  };
+
+  const cancelInvite = async (inv) => {
+    const accepted = await confirm({
+      title: isFr ? 'Annuler cette invitation ?' : 'Cancel this invitation?',
+      message: isFr ? `Le lien envoyé à ${inv.email} ne fonctionnera plus.` : `The invitation link sent to ${inv.email} will stop working.`,
+      confirmLabel: isFr ? 'Annuler l’invitation' : 'Cancel invitation',
+      danger: true,
+    });
+    if (!accepted) return;
+    setBusy(true); setError('');
+    try { await clientApi.cancelInvitation(inv.id); await loadTeam(); }
+    catch (err) { setError(err.message || defaultError); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto">
+      <PageHeading icon={Users} title={isFr ? 'Équipe & membres' : 'Team & members'} description={isFr ? 'Invitez vos collaborateurs et attribuez leurs rôles organisationnels.' : 'Invite collaborators and manage their organization roles.'} />
+      <Notice error={error}>{notice}</Notice>
+      {canInvite && (
+        <form onSubmit={invite} className={`${cardClass} mb-5 flex flex-wrap items-end gap-3`}>
+          <label className="flex-1 min-w-[220px] text-[11px] font-semibold text-slate-500">{isFr ? 'E-mail du membre' : 'Member email'}<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className={`${inputClass} mt-1`} /></label>
+          <label className="min-w-[150px] text-[11px] font-semibold text-slate-500">{isFr ? 'Rôle' : 'Role'}<select value={role} onChange={(e) => setRole(e.target.value)} className={`${inputClass} mt-1`}><option value="admin">Admin</option><option value="developer">Developer</option><option value="viewer">Viewer</option></select></label>
+          <button disabled={busy} className="px-4 py-2.5 rounded-xl bg-indigo-600 disabled:opacity-50 text-white text-xs font-bold">{isFr ? 'Envoyer une invitation' : 'Send invitation'}</button>
+        </form>
+      )}
+      {loading ? <Loading label={load} /> : (
+        <div className="space-y-5">
+          <div className={`${cardClass} overflow-x-auto`}>
+            <div className="flex items-center justify-between gap-3 mb-4"><h2 className="font-bold text-sm text-slate-900 dark:text-white">{isFr ? 'Membres actifs' : 'Active members'}</h2><span className="text-[11px] text-slate-500">{team.active_count} / {team.max_members < 0 ? '∞' : team.max_members}</span></div>
+            <table className="w-full min-w-[600px] text-left text-xs">
+              <thead className="text-[10px] uppercase text-slate-400 border-b border-slate-100 dark:border-slate-800"><tr><th className="pb-3">{isFr ? 'Membre' : 'Member'}</th><th className="pb-3">E-mail</th><th className="pb-3">{isFr ? 'Rôle' : 'Role'}</th><th className="pb-3">{isFr ? 'État' : 'Status'}</th><th /></tr></thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {team.members.map((person) => (
+                  <tr key={person.id}>
+                    <td className="py-3 font-semibold">{person.full_name}</td><td className="py-3 text-slate-500">{person.email}</td>
+                    <td className="py-3">{canEdit && person.role !== 'owner' ? <select disabled={busy} value={person.role} onChange={(e) => updateMember(person, { role: e.target.value })} className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"><option value="admin">Admin</option><option value="developer">Developer</option><option value="viewer">Viewer</option></select> : person.role}</td>
+                    <td className="py-3">{person.is_active ? (isFr ? 'Actif' : 'Active') : (isFr ? 'Désactivé' : 'Disabled')}</td>
+                    <td className="py-3 text-right">{canEdit && person.role !== 'owner' && <div className="inline-flex gap-2"><button disabled={busy} onClick={() => updateMember(person, { is_active: !person.is_active })} className="text-indigo-600">{person.is_active ? (isFr ? 'Désactiver' : 'Disable') : (isFr ? 'Activer' : 'Enable')}</button><button disabled={busy} onClick={() => removeMember(person)} className="text-red-600">{isFr ? 'Retirer' : 'Remove'}</button></div>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {team.invitations?.length > 0 && (
+            <div className={`${cardClass} overflow-x-auto`}>
+              <h2 className="font-bold text-sm text-slate-900 dark:text-white mb-4">{isFr ? 'Invitations en attente' : 'Pending invitations'}</h2>
+              <table className="w-full min-w-[440px] text-left text-xs">
+                <thead className="text-[10px] uppercase text-slate-400 border-b border-slate-100 dark:border-slate-800"><tr><th className="pb-3">E-mail</th><th className="pb-3">{isFr ? 'Rôle' : 'Role'}</th><th className="pb-3">{isFr ? 'Expire le' : 'Expires'}</th><th /></tr></thead>
+                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">{team.invitations.map((inv) => <tr key={inv.id}><td className="py-3">{inv.email}</td><td className="py-3">{inv.role}</td><td className="py-3 text-slate-500">{inv.expires_at ? new Date(inv.expires_at).toLocaleDateString(isFr ? 'fr-FR' : 'en-US') : '—'}</td><td className="py-3 text-right">{canInvite && <button onClick={() => cancelInvite(inv)} className="text-red-600">{isFr ? 'Annuler' : 'Cancel'}</button>}</td></tr>)}</tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function OrgRoles() {
+  const { isFr, load, error: defaultError } = usePortalCopy();
+  const { member } = useClientAuth();
+  const [catalog, setCatalog] = useState([]);
+  const [matrix, setMatrix] = useState({});
+  const [savedMatrix, setSavedMatrix] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [savingPermission, setSavingPermission] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const canManage = member?.role === 'owner' && Boolean(member?.permissions?.manage_rbac);
+
+  useEffect(() => {
+    clientApi.getRoleMatrix().then((data) => {
+      setCatalog(data.permissions_catalog || []);
+      setMatrix(data.matrix || {});
+      setSavedMatrix(data.matrix || {});
+    }).catch((err) => setError(err.message || defaultError)).finally(() => setLoading(false));
+  }, [defaultError]);
+
+  const toggle = (role, perm) => setMatrix((prev) => ({
+    ...prev,
+    [role]: { ...(prev[role] || {}), [perm]: !prev[role]?.[perm] },
+  }));
+  const savePermission = async (permissionKey) => {
+    setSavingPermission(permissionKey); setError(''); setNotice('');
+    const next = Object.fromEntries(
+      ['admin', 'developer', 'viewer'].map((role) => [
+        role,
+        {
+          ...(savedMatrix[role] || {}),
+          [permissionKey]: Boolean(matrix[role]?.[permissionKey]),
+        },
+      ])
+    );
+    try {
+      await clientApi.updateRoleMatrix(next);
+      setSavedMatrix(next);
+      const permission = catalog.find((item) => item.key === permissionKey);
+      setNotice(
+        isFr
+          ? `Permission « ${permission?.fr || permissionKey} » enregistrée.`
+          : `Permission “${permission?.en || permissionKey}” saved.`
+      );
+    } catch (err) { setError(err.message || defaultError); }
+    finally { setSavingPermission(''); }
+  };
+
+  const permissionGroups = [
+    { id: 'workspace', label: isFr ? 'Espace de travail' : 'Workspace', keys: ['view_dashboard', 'use_quick_test', 'view_history'] },
+    { id: 'applications', label: isFr ? 'Applications & API' : 'Apps & API', keys: ['create_apps', 'view_api_keys', 'regenerate_api_keys'] },
+    { id: 'team', label: isFr ? 'Équipe' : 'Team', keys: ['invite_members', 'edit_member_roles'] },
+    { id: 'billing', label: isFr ? 'Abonnement & facturation' : 'Subscription & billing', keys: ['view_billing', 'buy_addons', 'change_plan'] },
+    { id: 'organization', label: isFr ? 'Organisation & sécurité' : 'Organization & security', keys: ['edit_org_settings', 'view_audit_logs'] },
+  ];
+
+  return (
+    <div className="max-w-6xl mx-auto">
+      <PageHeading icon={Shield} title={isFr ? 'Rôles & permissions' : 'Roles & permissions'} description={isFr ? 'L’Owner configure les permissions des rôles Admin, Developer et Viewer.' : 'The Owner configures permissions for Admin, Developer, and Viewer roles.'} />
+      <Notice error={error}>{notice}</Notice>
+      {!canManage && <div className="mb-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-xs">{isFr ? 'La matrice est consultable uniquement par le propriétaire de l’organisation.' : 'Only the organization owner can manage this matrix.'}</div>}
+      {loading ? <Loading label={load} /> : (
+        <div className="space-y-3">
+          {permissionGroups.map((group, groupIndex) => {
+            const permissions = catalog.filter((permission) => group.keys.includes(permission.key));
+            if (!permissions.length) return null;
+            return (
+              <details key={group.id} open={groupIndex === 0} className={`${cardClass} group/permissionGroup`}>
+                <summary className="cursor-pointer list-none flex items-center justify-between gap-3">
+                  <span className="text-sm font-bold text-slate-900 dark:text-white">{group.label}</span>
+                  <span className="flex items-center gap-2">
+                    <span className="text-[10px] text-slate-400">{permissions.length} {isFr ? 'permissions' : 'permissions'}</span>
+                    <ChevronDown className="h-4 w-4 text-slate-400 transition-transform group-open/permissionGroup:rotate-180" />
+                  </span>
+                </summary>
+                <div className="mt-4 space-y-3">
+                  {permissions.map((permission) => {
+                    const changed = ['admin', 'developer', 'viewer'].some(
+                      (role) => Boolean(matrix[role]?.[permission.key]) !== Boolean(savedMatrix[role]?.[permission.key])
+                    );
+                    return (
+                      <details key={permission.key} className="group/permissionItem rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+                        <summary className="cursor-pointer list-none flex items-center justify-between gap-3">
+                          <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">{isFr ? permission.fr : permission.en}</span>
+                          <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open/permissionItem:rotate-180" />
+                        </summary>
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap gap-3">
+                            {['admin', 'developer', 'viewer'].map((role) => (
+                              <label key={role} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 text-[11px] capitalize">
+                                <input
+                                  type="checkbox"
+                                  disabled={!canManage || savingPermission === permission.key}
+                                  checked={Boolean(matrix[role]?.[permission.key])}
+                                  onChange={() => toggle(role, permission.key)}
+                                  className="h-3.5 w-3.5 accent-indigo-600"
+                                />
+                                {role}
+                              </label>
+                            ))}
+                          </div>
+                          {canManage && (
+                            <button
+                              disabled={!changed || Boolean(savingPermission)}
+                              onClick={() => savePermission(permission.key)}
+                              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white text-[11px] font-bold"
+                            >
+                              {savingPermission === permission.key
+                                ? (isFr ? 'Enregistrement…' : 'Saving…')
+                                : (isFr ? 'Enregistrer' : 'Save')}
+                            </button>
+                          )}
+                        </div>
+                      </details>
+                    );
+                  })}
+                </div>
+              </details>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function OrgSubscription() {
+  const { isFr, load, error: defaultError } = usePortalCopy();
+  const { org, member, applyAuthData } = useClientAuth();
+  const confirm = useConfirm();
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [cycle, setCycle] = useState('monthly');
+  const [provider, setProvider] = useState('pawapay');
+  const [phone, setPhone] = useState(org?.phone || '');
+  const [selectedPlan, setSelectedPlan] = useState(null);
+  const canChange = Boolean(member?.permissions?.change_plan);
+
+  const loadData = useCallback(async () => {
+    setLoading(true); setError('');
+    try {
+      const response = await clientApi.getSubscription();
+      setData(response);
+      const preferredMethod = response.payment_methods?.find((method) => method.id === (org?.country === 'BJ' ? 'pawapay' : 'paypal'))
+        || response.payment_methods?.find((method) => method.id === 'pawapay')
+        || response.payment_methods?.[0];
+      if (preferredMethod) setProvider(preferredMethod.id);
+    } catch (err) { setError(err.message || defaultError); }
+    finally { setLoading(false); }
+  }, [defaultError, org?.country]);
+  useEffect(() => {
+    loadData();
+    const refreshAfterPayment = () => loadData();
+    window.addEventListener('oak:client_payment_updated', refreshAfterPayment);
+    return () => window.removeEventListener('oak:client_payment_updated', refreshAfterPayment);
+  }, [loadData]);
+
+  const changePlan = async (plan) => {
+    if (plan.is_free) {
+      const accepted = await confirm({
+        title: isFr ? 'Passer au forfait gratuit ?' : 'Switch to the free plan?',
+        message: isFr
+          ? 'Les limites du forfait gratuit s’appliqueront immédiatement ou à la fin de votre période payée.'
+          : 'Free-plan limits will apply immediately or when your paid period ends.',
+        confirmLabel: isFr ? 'Passer au forfait gratuit' : 'Switch to Free',
+        danger: true,
+      });
+      if (!accepted) return;
+    }
+    setBusy(true); setError('');
+    try {
+      const result = await clientApi.changeSubscription({
+        plan_slug: plan.slug,
+        billing_cycle: cycle,
+        provider,
+        phone,
+        return_url: `${window.location.origin}/app?payment=${provider}`,
+        cancel_url: `${window.location.origin}/app?payment=cancelled`,
+      });
+      if (result.completed) {
+        applyAuthData(result);
+        setSelectedPlan(null);
+        await loadData();
+      } else if (result.scheduled) {
+        applyAuthData(result);
+        setSelectedPlan(null);
+        setNotice(
+          isFr
+            ? `Le passage au forfait ${result.org?.scheduled_plan_slug || plan.slug} est programmé au ${new Date(result.scheduled_at).toLocaleDateString('fr-FR')}.`
+            : `Downgrade to ${result.org?.scheduled_plan_slug || plan.slug} is scheduled for ${new Date(result.scheduled_at).toLocaleDateString('en-US')}.`
+        );
+        await loadData();
+      } else if (result.checkout_url) {
+        if (result.provider_ref) {
+          sessionStorage.setItem('oak_pending_client_payment', result.provider_ref);
+          sessionStorage.setItem('oak_pending_client_payment_type', 'subscription');
+        }
+        sessionStorage.setItem('oak_pending_client_provider', provider);
+        window.location.assign(result.checkout_url);
+      } else {
+        setError(isFr ? 'Le fournisseur n’a pas retourné de lien de paiement.' : 'The provider did not return a checkout link.');
+      }
+    } catch (err) { setError(err.message || defaultError); }
+    finally { setBusy(false); }
+  };
+
+  const choosePlan = (plan, isDowngrade) => {
+    const activePaidPeriod = org?.sub_valid_until && Date.parse(org.sub_valid_until) > Date.now();
+    if (plan.is_free || (isDowngrade && activePaidPeriod)) {
+      changePlan(plan);
+      return;
+    }
+    setError('');
+    setNotice('');
+    setSelectedPlan(plan);
+  };
+
+  const cancelScheduledChange = async () => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await clientApi.cancelScheduledSubscriptionChange();
+      applyAuthData(result);
+      setNotice(isFr ? 'Le changement programmé a été annulé.' : 'The scheduled change was cancelled.');
+      await loadData();
+    } catch (err) {
+      setError(err.message || defaultError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const plans = data?.plans || [];
+  const planRank = { free: 0, starter: 1, enterprise: 2, custom: 3 };
+  const currentPlan = plans.find((plan) => plan.slug === org?.plan_slug);
+  return (
+    <div className="max-w-7xl mx-auto">
+      <PageHeading icon={CreditCard} title={isFr ? 'Abonnement' : 'Subscription'} description={isFr ? `Forfait et capacités de ${org?.name || 'votre organisation'}.` : `Plan and limits for ${org?.name || 'your organization'}.`} />
+      <Notice error={error} />
+      <Notice>{notice}</Notice>
+      {loading ? <Loading label={load} /> : (
+        <>
+          {org?.scheduled_plan_slug && (
+            <div className="mb-5 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-amber-800 dark:text-amber-200">
+                {isFr
+                  ? `Votre forfait passera à ${org.scheduled_plan_slug} le ${org.scheduled_effective_at ? new Date(org.scheduled_effective_at).toLocaleDateString('fr-FR') : 'à la fin de la période payée'}.`
+                  : `Your plan will change to ${org.scheduled_plan_slug} on ${org.scheduled_effective_at ? new Date(org.scheduled_effective_at).toLocaleDateString('en-US') : 'the end of the paid period'}.`}
+              </p>
+              <button disabled={busy} onClick={cancelScheduledChange} className="px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs font-bold disabled:opacity-50">
+                {isFr ? 'Annuler le changement' : 'Cancel scheduled change'}
+              </button>
+            </div>
+          )}
+          <div className={`${cardClass} mb-5 flex flex-wrap items-center justify-between gap-4`}>
+            <div><p className="text-[10px] uppercase tracking-wider text-slate-400">{isFr ? 'Forfait actuel' : 'Current plan'}</p><p className="text-lg font-extrabold text-slate-900 dark:text-white uppercase mt-1">{org?.plan_name || org?.plan_slug}</p><p className="text-xs text-slate-500 mt-1">{org?.status} · {org?.billing_cycle || 'monthly'} · {org?.currency}{org?.sub_valid_until ? ` · ${isFr ? 'fin de période' : 'period ends'} ${new Date(org.sub_valid_until).toLocaleDateString(isFr ? 'fr-FR' : 'en-US')}` : ''}</p></div>
+          </div>
+          <div className="flex justify-center mb-5">
+            <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800">{['monthly', 'yearly'].map((item) => <button key={item} onClick={() => setCycle(item)} className={`px-4 py-2 rounded-lg text-xs font-bold ${cycle === item ? 'bg-white dark:bg-slate-900 text-indigo-600 shadow-sm' : 'text-slate-500'}`}>{item === 'monthly' ? (isFr ? 'Mensuel' : 'Monthly') : (isFr ? 'Annuel' : 'Yearly')}</button>)}</div>
+          </div>
+          {selectedPlan && (
+            <section className={`${cardClass} mb-5 border-indigo-300 dark:border-indigo-800 ring-1 ring-indigo-500/10`}>
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">{isFr ? 'Étape suivante · moyen de paiement' : 'Next step · payment method'}</p>
+                  <h2 className="mt-1 text-base font-extrabold text-slate-900 dark:text-white">{isFr ? selectedPlan.name_fr : selectedPlan.name_en}</h2>
+                  <p className="mt-1 text-sm font-bold text-indigo-600 dark:text-indigo-400">
+                    {formatMoney(cycle === 'yearly' ? selectedPlan.yearly_price : selectedPlan.monthly_price, selectedPlan.currency, selectedPlan.currency_symbol, selectedPlan.currency_decimals, isFr ? 'fr' : 'en')}
+                    <span className="text-[11px] font-medium text-slate-400"> / {cycle === 'yearly' ? (isFr ? 'an' : 'year') : (isFr ? 'mois' : 'month')}</span>
+                  </p>
+                </div>
+                <button type="button" onClick={() => setSelectedPlan(null)} className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-white">
+                  {isFr ? 'Changer de forfait' : 'Choose another plan'}
+                </button>
+              </div>
+              <div className="mt-4">
+                <p className="mb-2 text-[11px] font-bold text-slate-700 dark:text-slate-300">{isFr ? 'Choisissez votre moyen de paiement' : 'Choose a payment method'}</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(data?.payment_methods || []).map((method) => (
+                    <button type="button" key={method.id} disabled={!canChange || busy} onClick={() => setProvider(method.id)} className={`rounded-xl border p-3 text-left transition-colors ${provider === method.id ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40' : 'border-slate-200 dark:border-slate-700 hover:border-indigo-300'}`}>
+                      <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">{isFr ? method.name_fr : method.name_en}</span>
+                      <span className="mt-1 block text-[10px] text-slate-500">{isFr ? method.description_fr : method.description_en}</span>
+                    </button>
+                  ))}
+                </div>
+                {provider === 'pawapay' && (
+                  <label className="mt-3 block max-w-sm text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    {isFr ? 'Numéro Mobile Money avec indicatif pays' : 'Mobile Money number with country code'}
+                    <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+229…" className={`${inputClass} mt-1`} />
+                  </label>
+                )}
+              </div>
+              <div className="mt-4 flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={() => setSelectedPlan(null)} className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300">
+                  {isFr ? 'Annuler' : 'Cancel'}
+                </button>
+                <button type="button" disabled={!canChange || busy || !provider || (provider === 'pawapay' && phone.replace(/\D/g, '').length < 8)} onClick={() => changePlan(selectedPlan)} className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold">
+                  {busy ? (isFr ? 'Redirection…' : 'Redirecting…') : (isFr ? 'Continuer vers le paiement' : 'Continue to payment')}
+                </button>
+              </div>
+            </section>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {plans.map((plan) => {
+              const price = cycle === 'yearly' ? plan.yearly_price : plan.monthly_price;
+              const current = plan.slug === org?.plan_slug;
+              const needsRenewal = current && org?.status === 'past_due';
+              const isDowngrade = (planRank[plan.tier] ?? 1) < (planRank[currentPlan?.tier] ?? planRank[org?.plan_slug] ?? 1);
+              const scheduled = org?.scheduled_plan_slug === plan.slug;
+              return <article key={plan.slug} className={`${cardClass} flex flex-col ${current ? 'ring-2 ring-indigo-500/60' : ''}`}>
+                <div className="flex items-start justify-between gap-2"><div><h2 className="font-extrabold text-slate-900 dark:text-white">{isFr ? plan.name_fr : plan.name_en}</h2><p className="text-[11px] text-slate-500 mt-1">{isFr ? plan.description_fr : plan.description_en}</p></div>{current && <span className="text-[9px] uppercase font-bold bg-indigo-50 dark:bg-indigo-950 text-indigo-600 px-2 py-1 rounded">{isFr ? 'Actuel' : 'Current'}</span>}</div>
+                <p className="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-5">{plan.is_free ? (isFr ? 'Gratuit' : 'Free') : formatMoney(price, plan.currency, plan.currency_symbol, plan.currency_decimals, isFr ? 'fr' : 'en')}<span className="text-[11px] font-medium text-slate-400"> {plan.is_free ? '' : `/ ${isFr ? 'mois' : 'month'}`}</span></p>
+                <ul className="space-y-2 my-5 text-xs text-slate-600 dark:text-slate-300 flex-1">
+                  <li>{plan.max_requests < 0 ? '∞' : plan.max_requests} {isFr ? 'requêtes / mois' : 'requests / month'}</li><li>{plan.max_apps < 0 ? '∞' : plan.max_apps} {isFr ? 'applications' : 'apps'}</li><li>{plan.max_members < 0 ? '∞' : plan.max_members} {isFr ? 'membres' : 'members'}</li><li>{plan.history_days < 0 ? '∞' : `${plan.history_days} ${isFr ? 'jours d’historique' : 'days history'}`}</li>
+                </ul>
+                <button disabled={!canChange || (current && !needsRenewal) || scheduled || busy || selectedPlan?.slug === plan.slug} onClick={() => choosePlan(plan, isDowngrade)} className="w-full px-3 py-2.5 rounded-xl bg-indigo-600 disabled:opacity-50 text-white text-xs font-bold">{selectedPlan?.slug === plan.slug ? (isFr ? 'Forfait sélectionné' : 'Plan selected') : needsRenewal ? (isFr ? 'Renouveler ce forfait' : 'Renew this plan') : current ? (isFr ? 'Forfait actif' : 'Current plan') : scheduled ? (isFr ? 'Changement programmé' : 'Scheduled') : isDowngrade && org?.sub_valid_until ? (isFr ? 'Programmer à la fin de période' : 'Schedule for period end') : plan.is_free ? (isFr ? 'Choisir Gratuit' : 'Choose Free') : (isFr ? 'Choisir ce forfait' : 'Choose plan')}</button>
+              </article>;
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function OrgAddons() {
+  const { isFr, load, error: defaultError } = usePortalCopy();
+  const { member, org, applyAuthData } = useClientAuth();
+  const confirm = useConfirm();
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busyFeature, setBusyFeature] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [provider, setProvider] = useState('pawapay');
+  const [phone, setPhone] = useState(org?.phone || '');
+  const canBuy = Boolean(member?.permissions?.buy_addons);
+  const paymentMethods = data?.payment_methods || [];
+
+  const loadAddons = useCallback(async () => {
+    setLoading(true); setError('');
+    try {
+      const response = await clientApi.getAddons();
+      setData(response);
+      const preferredMethod = response.payment_methods?.find((method) => method.id === (org?.country === 'BJ' ? 'pawapay' : 'paypal'))
+        || response.payment_methods?.find((method) => method.id === 'pawapay')
+        || response.payment_methods?.[0];
+      if (preferredMethod) setProvider(preferredMethod.id);
+    }
+    catch (err) { setError(err.message || defaultError); }
+    finally { setLoading(false); }
+  }, [defaultError, org?.country]);
+  useEffect(() => {
+    loadAddons();
+    const refreshAfterPayment = () => loadAddons();
+    window.addEventListener('oak:client_payment_updated', refreshAfterPayment);
+    return () => window.removeEventListener('oak:client_payment_updated', refreshAfterPayment);
+  }, [loadAddons]);
+
+  const buy = async (addon) => {
+    const amount = formatMoney(addon.price, addon.currency, addon.symbol, addon.decimals, isFr ? 'fr' : 'en');
+    const accepted = await confirm({
+      title: isFr ? 'Confirmer l’achat de l’add-on ?' : 'Confirm add-on purchase?',
+      message: isFr
+        ? `${addon.label_fr} — ${amount}. Vous serez redirigé vers le moyen de paiement sélectionné.`
+        : `${addon.label_en} — ${amount}. You will be redirected to the selected payment method.`,
+      confirmLabel: isFr ? 'Continuer vers le paiement' : 'Continue to payment',
+    });
+    if (!accepted) return;
+    setBusyFeature(addon.feature); setError(''); setNotice('');
+    try {
+      const result = await clientApi.purchaseAddon({ feature: addon.feature, packs: 1, provider, phone });
+      if (result.checkout_url) {
+        sessionStorage.setItem('oak_pending_client_payment', result.provider_ref || '');
+        sessionStorage.setItem('oak_pending_client_provider', provider);
+        sessionStorage.setItem('oak_pending_client_payment_type', 'addon');
+        window.location.assign(result.checkout_url);
+        return;
+      }
+      if (result.purchased) {
+        applyAuthData(result);
+        setNotice(isFr ? 'Add-on activé.' : 'Add-on activated.');
+        await loadAddons();
+      } else {
+        setError(isFr ? 'Le fournisseur n’a pas retourné de lien de paiement.' : 'The provider did not return a payment link.');
+      }
+    } catch (err) { setError(err.message || defaultError); }
+    finally { setBusyFeature(''); }
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto">
+      <PageHeading icon={PackagePlus} title="Add-ons" description={isFr ? 'Augmentez les limites de votre organisation avec les extensions disponibles.' : 'Expand your organization limits with available add-ons.'} />
+      <Notice error={error}>{notice}</Notice>
+      {loading ? <Loading label={load} /> : (
+        <>
+          <section className={`${cardClass} mb-5`}>
+            <p className="text-xs font-bold text-slate-800 dark:text-slate-100">{isFr ? 'Moyen de paiement' : 'Payment method'}</p>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {paymentMethods.map((method) => (
+                <button key={method.id} type="button" disabled={!canBuy || Boolean(busyFeature)} onClick={() => setProvider(method.id)} className={`rounded-xl border p-3 text-left ${provider === method.id ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40' : 'border-slate-200 dark:border-slate-700'}`}>
+                  <span className="block text-xs font-bold">{isFr ? method.name_fr : method.name_en}</span>
+                  <span className="mt-1 block text-[10px] text-slate-500">{isFr ? method.description_fr : method.description_en}</span>
+                </button>
+              ))}
+            </div>
+            {provider === 'pawapay' && (
+              <label className="mt-3 block max-w-sm text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                {isFr ? 'Numéro Mobile Money avec indicatif pays' : 'Mobile Money number with country code'}
+                <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+229…" className={`${inputClass} mt-1`} />
+              </label>
+            )}
+            {!canBuy && <p className="mt-2 text-[10px] text-amber-700 dark:text-amber-300">{isFr ? 'Votre rôle ne permet pas l’achat d’add-ons. Demandez à un propriétaire ou administrateur.' : 'Your role cannot purchase add-ons. Ask an owner or administrator.'}</p>}
+          </section>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {(data?.catalog || []).map((item) => <article key={item.id} className={`${cardClass} flex flex-col`}>
+              <h2 className="font-bold text-slate-900 dark:text-white">{isFr ? item.label_fr : item.label_en}</h2>
+              <p className="text-xs text-slate-500 mt-1">{item.unit_quantity} {isFr ? item.unit_fr : item.unit_en}</p>
+              <p className="text-xl font-extrabold text-indigo-600 dark:text-indigo-400 mt-4">{formatMoney(item.price, item.currency, item.symbol, item.decimals, isFr ? 'fr' : 'en')}</p>
+              <button disabled={!canBuy || !paymentMethods.length || busyFeature === item.feature || (provider === 'pawapay' && phone.replace(/\D/g, '').length < 8)} onClick={() => buy(item)} className="mt-4 w-full px-3 py-2.5 rounded-xl bg-indigo-600 disabled:opacity-50 text-white text-xs font-bold">{busyFeature === item.feature ? (isFr ? 'Redirection…' : 'Redirecting…') : (isFr ? 'Acheter cet add-on' : 'Purchase add-on')}</button>
+            </article>)}
+          </div>
+          <div className={`${cardClass} mt-5`}>
+            <h2 className="font-bold text-sm text-slate-900 dark:text-white mb-3">{isFr ? 'Add-ons actifs' : 'Active add-ons'}</h2>
+            {(data?.active_addons || []).length === 0 ? <p className="text-xs text-slate-500">{isFr ? 'Aucun add-on actif.' : 'No active add-ons.'}</p> : <div className="flex flex-wrap gap-2">{data.active_addons.map((item) => <span key={item.id} className="px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs">{item.label_fr || item.label_en || (isFr ? 'Extension activée' : 'Active add-on')} · {isFr ? 'échéance' : 'expires'} {new Date(item.valid_until).toLocaleDateString(isFr ? 'fr-FR' : 'en-US')}</span>)}</div>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function OrgBilling() {
+  const { isFr, load, error: defaultError } = usePortalCopy();
+  const [payments, setPayments] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    clientApi.getSubscription().then((data) => setPayments(data.payments || [])).catch((err) => setError(err.message || defaultError)).finally(() => setLoading(false));
+  }, [defaultError]);
+  return (
+    <div className="max-w-6xl mx-auto">
+      <PageHeading icon={CreditCard} title={isFr ? 'Facturation & transactions' : 'Billing & transactions'} description={isFr ? 'Consultez les paiements et changements de forfait de votre organisation.' : 'Review your organization’s payments and plan changes.'} />
+      <Notice error={error} />
+      {loading ? <Loading label={load} /> : payments.length === 0 ? <EmptyState>{isFr ? 'Aucune transaction enregistrée.' : 'No transactions recorded.'}</EmptyState> : (
+        <div className={`${cardClass} overflow-x-auto`}>
+          <table className="w-full min-w-[680px] text-left text-xs">
+            <thead className="text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800"><tr><th className="pb-3">{isFr ? 'Date' : 'Date'}</th><th className="pb-3">{isFr ? 'Type' : 'Type'}</th><th className="pb-3">{isFr ? 'Fournisseur' : 'Provider'}</th><th className="pb-3">{isFr ? 'Référence' : 'Reference'}</th><th className="pb-3">{isFr ? 'Montant' : 'Amount'}</th><th className="pb-3">{isFr ? 'État' : 'Status'}</th></tr></thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">{payments.map((payment) => <tr key={payment.id}><td className="py-3 text-slate-500">{payment.created_at ? new Date(payment.created_at).toLocaleString(isFr ? 'fr-FR' : 'en-US') : '—'}</td><td className="py-3">{payment.payment_type}</td><td className="py-3 uppercase">{payment.provider}</td><td className="py-3 font-mono text-[10px]">{payment.provider_ref || '—'}</td><td className="py-3 font-semibold">{formatMoney(payment.amount, payment.currency, null, null, isFr ? 'fr' : 'en')}</td><td className="py-3"><span className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800">{payment.status}</span></td></tr>)}</tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

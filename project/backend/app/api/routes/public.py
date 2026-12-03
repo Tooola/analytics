@@ -6,13 +6,15 @@ import json
 import re
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.saas_master import CmsContent, ContactLead, CurrencyRate, Plan
 from app.models.saas_tenant import OrgMember
+from app.services.currency_market import refresh_market_rates
+from app.core.logging import get_logger
 from app.services.currency_country import (
     convert_usd_amount,
     detect_country_from_timezone,
@@ -21,9 +23,12 @@ from app.services.currency_country import (
     validate_country_code,
 )
 from app.services.email_service import send_email
+from app.services.email_templates import render_email
 from app.services.platform_config import get_setting
+from app.services.notifications_service import notify_master_admins
 
 router = APIRouter(prefix="/public", tags=["public"])
+logger = get_logger(__name__)
 
 _EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -68,6 +73,10 @@ def serialize_plan(
 @router.get("/currencies")
 def get_currencies(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Return active currency conversion rates managed by Master Admin."""
+    try:
+        refresh_market_rates(db)
+    except Exception as exc:
+        logger.warning("Currency rate refresh failed; serving last-known rates: %s", exc)
     currencies = [
         {
             "code": c.code,
@@ -76,6 +85,9 @@ def get_currencies(db: Session = Depends(get_db)) -> dict[str, Any]:
             "name_en": c.name_en,
             "rate_from_usd": c.rate_from_usd,
             "decimals": c.decimals,
+            "rate_source": c.rate_source,
+            "rate_as_of": c.rate_as_of.isoformat() if c.rate_as_of else None,
+            "is_manual_override": c.is_manual_override,
         }
         for c in db.query(CurrencyRate).filter(CurrencyRate.is_active == True).order_by(CurrencyRate.code).all()  # noqa: E712
     ]
@@ -92,6 +104,11 @@ def get_public_plans(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Return public active plans automatically converted to the visitor's detected country currency."""
+    try:
+        refresh_market_rates(db)
+    except Exception as exc:
+        logger.warning("Currency rate refresh failed; serving last-known rates: %s", exc)
+
     header_country = request.headers.get("CF-IPCountry") or request.headers.get("X-Country-Code")
     raw_country = country or header_country or detect_country_from_timezone(timezone, locale)
     try:
@@ -100,6 +117,11 @@ def get_public_plans(
         country_code = "US"
 
     target_currency = resolve_currency_for_country(db, country_code, currency)
+    target_rate = (
+        db.query(CurrencyRate)
+        .filter(CurrencyRate.code == target_currency)
+        .first()
+    )
 
     plans = (
         db.query(Plan)
@@ -110,6 +132,8 @@ def get_public_plans(
     return {
         "country": country_code,
         "currency": target_currency,
+        "exchange_rate_source": target_rate.rate_source if target_rate else "seed",
+        "exchange_rate_as_of": target_rate.rate_as_of.isoformat() if target_rate and target_rate.rate_as_of else None,
         "plans": [serialize_plan(db, p, target_currency) for p in plans],
         "payment_methods": get_enabled_payment_methods(db),
     }
@@ -154,7 +178,11 @@ class ContactLeadIn(BaseModel):
 
 
 @router.post("/contact")
-def submit_contact_lead(body: ContactLeadIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+def submit_contact_lead(
+    body: ContactLeadIn,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
     """Persist custom/VIP contact inquiry from Landing Page & notify ITTIQ."""
     lead = ContactLead(
         name=body.name.strip(),
@@ -166,17 +194,37 @@ def submit_contact_lead(body: ContactLeadIn, db: Session = Depends(get_db)) -> d
     db.add(lead)
     db.commit()
     db.refresh(lead)
+    notify_master_admins(
+        db,
+        title_fr="Nouvelle demande commerciale",
+        title_en="New sales inquiry",
+        body_fr=f"{lead.name} a envoyé une demande sur mesure.",
+        body_en=f"{lead.name} submitted an enterprise inquiry.",
+        category="lead",
+        action_url="tab:payments",
+        background_tasks=background_tasks,
+    )
+    db.commit()
 
     admin_email = get_setting(db, "smtp", "from_email", "support@civictinz.com")
+    notification = render_email(
+        db,
+        "contact_lead_notification",
+        "fr",
+        {
+            "name": lead.name,
+            "email": lead.email,
+            "company": lead.company or lead.name,
+            "volume": lead.volume_estimate or "-",
+            "message": lead.message or "-",
+        },
+    )
     send_email(
         db,
         to_email=admin_email,
-        subject=f"[Open Analytics AI] Demande Sur-Mesure — {lead.company or lead.name}",
-        text_body=(
-            f"Nom: {lead.name}\nEmail: {lead.email}\n"
-            f"Structure: {lead.company or '-'}\nVolume: {lead.volume_estimate or '-'}\n\n"
-            f"Message:\n{lead.message or '-'}"
-        ),
+        subject=notification["subject"],
+        text_body=notification["text_body"],
+        html_body=notification["html_body"] or None,
         dev_note=f"CONTACT LEAD from {lead.email} ({lead.company or lead.name})",
     )
     return {"success": True, "id": lead.id}

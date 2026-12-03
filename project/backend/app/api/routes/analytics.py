@@ -6,16 +6,22 @@ from datetime import datetime
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import get_application_by_api_key, require_dashboard_user, optional_dashboard_user
+from app.api.dependencies import (
+    get_application_by_api_key,
+    optional_client_member,
+    optional_dashboard_user,
+    require_dashboard_user,
+)
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.logging import get_logger
 from app.core.ratelimit import limiter
-from app.models import Application, User
+from app.models import Application, Organization, OrgMember, User
+from app.services.quota_service import check_and_consume_quota, has_org_permission
 from app.repositories.analysis_repo import AnalysisRunRepository
 from app.repositories.application_repo import ApplicationRepository
 from app.repositories.dataset_repo import DatasetRepository
@@ -120,8 +126,10 @@ def _infer_fields(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def quick_analyze(
     body: QuickAnalyzeRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User | None = Depends(optional_dashboard_user),
+    client_ctx: tuple[OrgMember, Organization] | None = Depends(optional_client_member),
 ) -> dict[str, Any]:
     """Run analysis on raw JSON data without pre-registered application or dataset.
 
@@ -132,6 +140,20 @@ def quick_analyze(
         raise HTTPException(status_code=422, detail="data must not be empty")
     if len(body.data) > 10_000:
         raise HTTPException(status_code=422, detail="Max 10 000 rows per request")
+
+    client_org_id: str | None = None
+    client_operator_name: str | None = None
+    if client_ctx is not None:
+        c_member, c_org = client_ctx
+        c_role = c_member.role.value if hasattr(c_member.role, "value") else str(c_member.role)
+        if not has_org_permission(db, c_org.id, c_role, "use_quick_test"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Permission 'use_quick_test' refusée pour votre rôle.",
+            )
+        check_and_consume_quota(db, c_org.id, background_tasks)
+        client_org_id = c_org.id
+        client_operator_name = c_member.full_name
 
     field_defs = _infer_fields(body.data)
     analysis_types = body.analysis
@@ -198,13 +220,14 @@ def quick_analyze(
         from app.services.dashboard_auth import ensure_system_quick_test_entities
         sys_app_id, sys_ds_id = ensure_system_quick_test_entities(db)
         run_repo = AnalysisRunRepository(db)
-        op_name = current_user.username if current_user else "Admin"
+        op_name = client_operator_name or (current_user.username if current_user else "Admin")
         run = run_repo.create_run(
             application_id=sys_app_id,
             dataset_id=sys_ds_id,
             analysis_types=analysis_types,
             row_count=len(body.data),
             operator_username=op_name,
+            organization_id=client_org_id,
         )
         run_repo.add_insights(run, insight_dicts)
         results_with_meta = dict(results)
@@ -232,6 +255,9 @@ def quick_analyze(
 def quick_compare(
     body: QuickCompareRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    client_ctx: tuple[OrgMember, Organization] | None = Depends(optional_client_member),
 ) -> CompareResponse:
     """Compare two periods (Period A vs Period B) without dataset registration.
 
@@ -243,6 +269,18 @@ def quick_compare(
     """
     if not body.period_a.data or not body.period_b.data:
         raise HTTPException(status_code=422, detail="Both period_a and period_b data must not be empty")
+
+    if client_ctx is not None:
+        member, org = client_ctx
+        role = member.role.value if hasattr(member.role, "value") else str(member.role)
+        if not org.onboarding_completed:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Onboarding incomplet.")
+        if not has_org_permission(db, org.id, role, "use_quick_test"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Permission 'use_quick_test' refusée pour votre rôle.",
+            )
+        check_and_consume_quota(db, org.id, background_tasks)
 
     comparator = PeriodComparator()
     report = comparator.compare(
@@ -346,6 +384,7 @@ def quick_compare_multi(
 def analyze(
     body: AnalysisRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     authed_app: Application = Depends(get_application_by_api_key),
 ) -> AnalysisResponse:
@@ -376,6 +415,9 @@ def analyze(
     dataset = dataset_repo.get_by_slug(app.id, body.dataset)
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
+
+    if app.organization_id:
+        check_and_consume_quota(db, app.organization_id, background_tasks)
 
     # Build field definitions for validation/analysis
     field_defs = [
@@ -408,6 +450,7 @@ def analyze(
         analysis_types=analysis_type_strs,
         row_count=len(body.data),
         operator_username=authed_app.name,
+        organization_id=app.organization_id,
     )
 
     if not validation.valid:
@@ -598,6 +641,7 @@ def _insights_for_ai(
 def analyze_multi(
     body: MultiAnalysisRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     authed_app: Application = Depends(get_application_by_api_key),
 ) -> MultiAnalysisResponse:
@@ -649,6 +693,9 @@ def analyze_multi(
         for slug, dataset in datasets.items()
     }
 
+    if app.organization_id:
+        check_and_consume_quota(db, app.organization_id, background_tasks)
+
     analytics_engine = AnalyticsEngine()
     insight_engine = InsightEngine()
     run_repo = AnalysisRunRepository(db)
@@ -682,6 +729,7 @@ def analyze_multi(
             analysis_types=slug_analysis_types,
             row_count=len(payload),
             operator_username=authed_app.name,
+            organization_id=app.organization_id,
         )
         analysis_ids[slug] = run.id
 

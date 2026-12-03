@@ -11,22 +11,32 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import pycountry
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_verified_client
 from app.api.routes.client_auth import serialize_client_session
+from app.core.config import settings
 from app.api.routes.public import serialize_plan
 from app.core.database import get_db
-from app.core.security import create_client_token
-from app.models.saas_master import Plan
+from app.models.saas_master import CurrencyRate, Plan
 from app.models.saas_tenant import Organization, OrgMember, OrgStatus, Payment
 from app.services.currency_country import convert_usd_amount, get_enabled_payment_methods
+from app.services.payments_service import (
+    capture_paypal_order,
+    initiate_pawapay_payment,
+    initiate_paypal_order,
+    verify_pawapay_deposit,
+)
+from app.services.client_sessions import issue_client_session
 from app.services.platform_config import get_bool, get_int, get_setting
 from app.services.quota_service import seed_default_role_permissions
+from app.services.notifications_service import notify_payment_transition
 
 router = APIRouter(prefix="/client/onboarding", tags=["client-onboarding"])
 
@@ -76,6 +86,77 @@ def _activate_organization_plan(
     db.refresh(org)
 
 
+def _country_alpha3(country_code: str) -> str:
+    country = pycountry.countries.get(alpha_2=(country_code or "BJ").upper())
+    return country.alpha_3 if country else "BEN"
+
+
+def _is_onboarding_payment(payment: Payment) -> bool:
+    try:
+        return bool(json.loads(payment.metadata_json or "{}").get("onboarding"))
+    except (TypeError, ValueError):
+        return False
+
+
+def _amount_matches(actual: Any, expected: Any) -> bool:
+    try:
+        return Decimal(str(actual)) == Decimal(str(expected))
+    except (InvalidOperation, TypeError, ValueError):
+        return False
+
+
+def _finish_onboarding_payment(
+    db: Session,
+    member: OrgMember,
+    org: Organization,
+    payment: Payment,
+    request: Request,
+    background_tasks: BackgroundTasks,
+) -> dict[str, Any]:
+    """Activate the selected plan only after a provider confirms payment."""
+    was_pending = payment.status == "pending"
+    plan = (
+        db.query(Plan)
+        .filter(Plan.slug == payment.plan_slug, Plan.is_active == True)  # noqa: E712
+        .first()
+    )
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Le plan associé au paiement n'est plus disponible.")
+
+    payment.status = "succeeded"
+    payment.completed_at = payment.completed_at or datetime.now(timezone.utc)
+    if not org.onboarding_completed:
+        _activate_organization_plan(
+            db,
+            org,
+            plan,
+            billing_cycle=payment.billing_cycle or "monthly",
+            is_trial=False,
+        )
+    else:
+        # A provider may redirect/retry its callback. Do not extend the
+        # subscription a second time for the same already-completed payment.
+        db.commit()
+    if was_pending:
+        notify_payment_transition(db, payment, org, "succeeded", background_tasks)
+        db.commit()
+    token, ttl = issue_client_session(db, member, org, request)
+    return {
+        "completed": True,
+        "payment": {
+            "id": payment.id,
+            "provider": payment.provider,
+            "provider_ref": payment.provider_ref,
+            "amount": payment.amount,
+            "currency": payment.currency,
+            "status": payment.status,
+        },
+        "access_token": token,
+        "expires_in": ttl,
+        **serialize_client_session(db, member, org),
+    }
+
+
 @router.get("/state")
 def get_onboarding_state(
     deps: tuple[OrgMember, Organization] = Depends(require_verified_client),
@@ -88,16 +169,24 @@ def get_onboarding_state(
         .order_by(Plan.display_order.asc())
         .all()
     )
+    currency_rate = (
+        db.query(CurrencyRate)
+        .filter(CurrencyRate.code == org.currency)
+        .first()
+    )
     return {
         **serialize_client_session(db, member, org),
         "plans": [serialize_plan(db, p, org.currency) for p in plans],
         "payment_methods": get_enabled_payment_methods(db),
+        "exchange_rate_source": currency_rate.rate_source if currency_rate else "seed",
+        "exchange_rate_as_of": currency_rate.rate_as_of.isoformat() if currency_rate and currency_rate.rate_as_of else None,
     }
 
 
 @router.post("/select-plan")
 def select_plan(
     body: SelectPlanRequest,
+    request: Request,
     deps: tuple[OrgMember, Organization] = Depends(require_verified_client),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -120,14 +209,7 @@ def select_plan(
 
     if plan.is_free:
         _activate_organization_plan(db, org, plan, billing_cycle="monthly", is_trial=True)
-        token, ttl = create_client_token(
-            member.id,
-            org.id,
-            member.email,
-            member.role.value,
-            email_verified=True,
-            onboarding_completed=True,
-        )
+        token, ttl = issue_client_session(db, member, org, request)
         return {
             "completed": True,
             "step": 5,
@@ -166,11 +248,16 @@ def select_plan(
 @router.post("/complete-payment")
 def complete_payment(
     body: CompletePaymentRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
     deps: tuple[OrgMember, Organization] = Depends(require_verified_client),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Step 5: Execute checkout for chosen payment method and activate subscription."""
+    """Step 5: Start checkout; only sandbox or provider confirmation activates the plan."""
     member, org = deps
+    if org.onboarding_completed:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="L'onboarding de cette organisation est déjà terminé.")
+
     cycle = "yearly" if body.billing_cycle == "yearly" else "monthly"
     provider = body.provider.strip().lower()
 
@@ -188,7 +275,7 @@ def complete_payment(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Plan payant invalide.")
 
     if provider == "sandbox":
-        if not get_bool(db, "payment", "sandbox_checkout_enabled", True):
+        if not get_bool(db, "payment", "sandbox_checkout_enabled", False):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Le mode Sandbox est désactivé.")
     elif provider == "paypal":
         if not get_bool(db, "payment", "paypal_enabled", True):
@@ -202,9 +289,15 @@ def complete_payment(
             )
     elif provider == "pawapay":
         if not get_bool(db, "payment", "pawapay_enabled", True):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="PawaPay est désactivé.")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="PawaPay is disabled." if request.headers.get("accept-language", "fr").lower().startswith("en") else "PawaPay est désactivé.",
+            )
         if not (body.phone or org.phone):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Numéro Mobile Money requis.")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A Mobile Money number is required." if request.headers.get("accept-language", "fr").lower().startswith("en") else "Un numéro Mobile Money est requis.",
+            )
         api_key = get_setting(db, "payment", "pawapay_api_key", "")
         if not api_key:
             raise HTTPException(
@@ -218,10 +311,51 @@ def complete_payment(
     converted = convert_usd_amount(db, unit_usd, org.currency)
 
     now = datetime.now(timezone.utc)
+    if provider == "sandbox":
+        payment = Payment(
+            org_id=org.id,
+            provider="sandbox",
+            provider_ref=f"SANDBOX-{uuid.uuid4().hex[:12].upper()}",
+            amount=converted["amount"],
+            currency=converted["currency"],
+            amount_usd=converted["amount_usd"],
+            billing_cycle=cycle,
+            plan_slug=plan.slug,
+            payment_type="subscription",
+            metadata_json=json.dumps({"onboarding": True}),
+            status="succeeded",
+            completed_at=now,
+        )
+        db.add(payment)
+        db.flush()
+        return _finish_onboarding_payment(db, member, org, payment, request, background_tasks)
+
+    frontend = settings.frontend_url.rstrip("/")
+    if provider == "paypal":
+        init = initiate_paypal_order(
+            db,
+            amount_usd=converted["amount_usd"],
+            return_url=f"{frontend}/app/onboarding?payment=paypal",
+            cancel_url=f"{frontend}/app/onboarding?payment=cancelled",
+        )
+    else:
+        phone = body.phone or org.phone or ""
+        payment_language = "EN" if request.headers.get("accept-language", "fr").lower().startswith("en") else "FR"
+        init = initiate_pawapay_payment(
+            db,
+            amount=converted["amount"],
+            currency=converted["currency"],
+            phone=phone,
+            country_alpha3=_country_alpha3(org.country),
+            return_url=f"{frontend}/app/onboarding?payment=pawapay",
+            description=f"Plan {plan.name_en if payment_language == 'EN' else plan.name_fr}",
+            language=payment_language,
+        )
+
     payment = Payment(
         org_id=org.id,
         provider=provider,
-        provider_ref=f"{provider.upper()}-{uuid.uuid4().hex[:12].upper()}",
+        provider_ref=init["provider_ref"],
         amount=converted["amount"],
         currency=converted["currency"],
         amount_usd=converted["amount_usd"],
@@ -229,32 +363,87 @@ def complete_payment(
         plan_slug=plan.slug,
         payment_type="subscription",
         metadata_json=json.dumps({"phone": body.phone or org.phone, "onboarding": True}),
-        status="succeeded",
-        completed_at=now,
+        status="pending",
     )
     db.add(payment)
-
-    _activate_organization_plan(db, org, plan, billing_cycle=cycle, is_trial=False)
-
-    token, ttl = create_client_token(
-        member.id,
-        org.id,
-        member.email,
-        member.role.value,
-        email_verified=True,
-        onboarding_completed=True,
-    )
+    db.commit()
     return {
-        "completed": True,
-        "payment": {
-            "id": payment.id,
-            "provider": payment.provider,
-            "provider_ref": payment.provider_ref,
-            "amount": payment.amount,
-            "currency": payment.currency,
-            "status": payment.status,
-        },
-        "access_token": token,
-        "expires_in": ttl,
-        **serialize_client_session(db, member, org),
+        "completed": False,
+        "provider": provider,
+        "provider_ref": payment.provider_ref,
+        "status": payment.status,
+        "checkout_url": init.get("checkout_url"),
     }
+
+
+@router.post("/payments/paypal/capture")
+def capture_onboarding_paypal(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    order_id: str = Query(..., min_length=1, max_length=255),
+    deps: tuple[OrgMember, Organization] = Depends(require_verified_client),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    member, org = deps
+    payment = (
+        db.query(Payment)
+        .filter(
+            Payment.org_id == org.id,
+            Payment.provider == "paypal",
+            Payment.provider_ref == order_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if not payment or not _is_onboarding_payment(payment):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paiement d'onboarding introuvable.")
+    if org.onboarding_completed and payment.status != "succeeded":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="L'onboarding est déjà terminé.")
+    if payment.status == "succeeded":
+        return _finish_onboarding_payment(db, member, org, payment, request, background_tasks)
+    if payment.status != "pending":
+        return {"completed": False, "status": payment.status, "provider_ref": order_id}
+
+    result = capture_paypal_order(db, order_id)
+    payment.status = result["status"]
+    if result["status"] == "succeeded":
+        return _finish_onboarding_payment(db, member, org, payment, request, background_tasks)
+    db.commit()
+    return {"completed": False, "status": payment.status, "provider_ref": order_id}
+
+
+@router.get("/payments/{provider_ref}/status")
+def get_onboarding_payment_status(
+    provider_ref: str,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    deps: tuple[OrgMember, Organization] = Depends(require_verified_client),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    member, org = deps
+    payment = (
+        db.query(Payment)
+        .filter(Payment.org_id == org.id, Payment.provider_ref == provider_ref)
+        .with_for_update()
+        .first()
+    )
+    if not payment or not _is_onboarding_payment(payment):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paiement d'onboarding introuvable.")
+    if org.onboarding_completed and payment.status != "succeeded":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="L'onboarding est déjà terminé.")
+    if payment.status == "succeeded":
+        return _finish_onboarding_payment(db, member, org, payment, request, background_tasks)
+    if payment.provider != "pawapay" or payment.status != "pending":
+        return {"completed": False, "provider_ref": provider_ref, "status": payment.status}
+
+    result = verify_pawapay_deposit(db, provider_ref)
+    if result.get("status") == "succeeded":
+        if result.get("amount") is not None and not _amount_matches(result["amount"], payment.amount):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Montant confirmé différent du paiement attendu.")
+        if result.get("currency") and str(result["currency"]).upper() != payment.currency.upper():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Devise confirmée différente du paiement attendu.")
+    payment.status = result["status"]
+    if result["status"] == "succeeded":
+        return _finish_onboarding_payment(db, member, org, payment, request, background_tasks)
+    db.commit()
+    return {"completed": False, "provider_ref": provider_ref, "status": payment.status}

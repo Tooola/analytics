@@ -21,8 +21,10 @@ async def lifespan(app: FastAPI):
     logger.info("Starting %s in %s mode", settings.app_name, settings.app_env)
     # Create / migrate tables idempotently
     try:
+        from app.core.schema_bootstrap import bootstrap_schema
         from app.core.migrations import ensure_saas_schema
 
+        bootstrap_schema(engine)
         ensure_saas_schema(engine)
         logger.info("Database tables initialized successfully.")
     except Exception as exc:
@@ -58,6 +60,16 @@ async def lifespan(app: FastAPI):
             seed_all(db)
     except Exception as exc:
         logger.error("Failed to seed SaaS catalogue: %s", exc)
+    # Apply due account closures and member purges on every restart. Dashboard
+    # views also re-run this idempotent check so a long-running server catches
+    # deadlines even without an external job scheduler.
+    try:
+        with SessionLocal() as db:
+            from app.services.retention_service import apply_due_retention
+
+            apply_due_retention(db)
+    except Exception as exc:
+        logger.error("Failed to apply retention policy: %s", exc)
     yield
     logger.info("Shutting down %s", settings.app_name)
 

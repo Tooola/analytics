@@ -202,7 +202,7 @@ DEFAULT_CMS = [
     ("pricing", "title", "Des tarifs transparents pour chaque étape de croissance", "Transparent pricing for every stage of growth"),
     ("pricing", "subtitle", "Commencez gratuitement avec 50 analyses/mois, puis évoluez selon votre devise locale.", "Start free with 50 analyses/month, then scale in your local currency."),
     ("cta_final", "title", "Prêt à transformer vos données en leviers de croissance ?", "Ready to turn your data into growth levers?"),
-    ("cta_final", "subtitle", "Créez votre espace organisation en quelques étapes ou testez le moteur en direct.", "Create your organization workspace in a few steps or try the live engine."),
+    ("cta_final", "subtitle", "Créez votre espace organisation en quelques étapes et connectez vos données.", "Create your organization workspace in a few steps and connect your data."),
 ]
 
 

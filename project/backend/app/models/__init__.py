@@ -32,6 +32,7 @@ class ApplicationStatus(str, enum.Enum):
     active = "active"
     inactive = "inactive"
     suspended = "suspended"
+    archived = "archived"
 
 
 class DatasetFieldType(str, enum.Enum):
@@ -230,6 +231,7 @@ class User(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     username: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
+    email: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     role: Mapped[UserRole] = mapped_column(
         SAEnum(UserRole, native_enum=False), default=UserRole.admin, nullable=False
@@ -239,23 +241,40 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
+class DashboardOtp(Base):
+    """Short-lived one-time codes for Master Admin email verification."""
+
+    __tablename__ = "dashboard_otps"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 # Re-export modular multi-tenant SaaS models so Base.metadata discovers all tables.
 from app.models.saas_master import (  # noqa: E402, F401
     AddonCatalog,
     CmsContent,
     ContactLead,
     CurrencyRate,
+    EmailTemplate,
     Plan,
     PlanTier,
     PlatformSetting,
 )
 from app.models.saas_tenant import (  # noqa: E402, F401
     EmailOtp,
+    OrgAuditLog,
     Organization,
     OrgAddon,
     OrgInvitation,
     OrgMember,
     OrgMemberRole,
+    OrgSession,
     OrgRolePermission,
     OrgStatus,
     OrgUsage,

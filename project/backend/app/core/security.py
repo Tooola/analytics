@@ -142,6 +142,7 @@ def create_client_token(
     onboarding_completed: bool = False,
     impersonated: bool = False,
     ttl_override_seconds: int | None = None,
+    session_id: str | None = None,
 ) -> tuple[str, int]:
     """Create a signed client JWT for an org member. Returns (token, ttl_seconds)."""
     now = datetime.now(timezone.utc)
@@ -159,6 +160,8 @@ def create_client_token(
         "iat": int(now.timestamp()),
         "exp": int(now.timestamp()) + ttl_seconds,
     }
+    if session_id:
+        payload["jti"] = session_id
     token = jwt.encode(payload, _client_jwt_secret(), algorithm="HS256")
     return token, ttl_seconds
 

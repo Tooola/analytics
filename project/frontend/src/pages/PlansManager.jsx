@@ -13,9 +13,11 @@ import {
   DollarSign
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
+import { emitToast } from '../shared/components/ToastProvider';
 
 export default function PlansManager() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const isFr = language === 'fr';
 
   const [plans, setPlans] = useState([
     {
@@ -102,7 +104,7 @@ export default function PlansManager() {
         </div>
 
         <button 
-          onClick={() => alert("Ajout d'un nouveau plan (sauvegardé en base de données avec le backend Phase 2)")}
+          onClick={() => emitToast(isFr ? 'La création de forfait sera disponible dans le Back-office SaaS.' : 'Plan creation is available in the SaaS back office.', 'info')}
           className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-colors shadow-lg shadow-indigo-600/30"
         >
           <Plus className="h-4 w-4" />
@@ -181,7 +183,7 @@ export default function PlansManager() {
 
             <div className="mt-8 pt-4 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
               <button 
-                onClick={() => alert(`Édition du plan "${p.name}"`)}
+                onClick={() => emitToast(isFr ? `Édition de « ${p.name} » disponible dans le Back-office SaaS.` : `Edit “${p.name}” in the SaaS back office.`, 'info')}
                 className="w-full py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-indigo-500 text-slate-700 dark:text-slate-300 hover:text-indigo-600 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Edit3 className="h-3.5 w-3.5" />
@@ -205,7 +207,7 @@ export default function PlansManager() {
             </p>
           </div>
           <button 
-            onClick={() => alert("Ajout d'un nouvel add-on")}
+            onClick={() => emitToast(isFr ? 'La gestion des add-ons est disponible dans le Back-office SaaS.' : 'Add-on management is available in the SaaS back office.', 'info')}
             className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold border border-slate-700"
           >
             + Configurer un Add-on

@@ -745,7 +745,7 @@ export default function ClientRegisterWizard({
                     required
                     value={form.first_name}
                     onChange={(e) => setForm((f) => ({ ...f, first_name: e.target.value }))}
-                    placeholder="Ex: Jésutola"
+                    placeholder={language === 'fr' ? 'Votre prénom' : 'Your first name'}
                     autoFocus
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
@@ -761,7 +761,7 @@ export default function ClientRegisterWizard({
                     required
                     value={form.last_name}
                     onChange={(e) => setForm((f) => ({ ...f, last_name: e.target.value }))}
-                    placeholder="Ex: Ola"
+                    placeholder={language === 'fr' ? 'Votre nom' : 'Your last name'}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>

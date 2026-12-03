@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import math
 import pathlib
+import re
 
 # Set test environment BEFORE any app imports
 os.environ["DATABASE_URL"] = "sqlite://"
@@ -20,6 +21,7 @@ os.environ["APP_ENV"] = "testing"
 os.environ["DEBUG"] = "false"
 os.environ["API_KEY_HASH_SECRET"] = "test-secret-for-security-tests"
 os.environ["CORS_ORIGINS"] = "http://localhost:3000"
+os.environ["DASHBOARD_ADMIN_EMAIL"] = "admin@example.com"
 
 from app.core.config import get_settings
 get_settings.cache_clear()
@@ -34,6 +36,16 @@ from app.main import app
 from app.core.database import Base, get_db
 from app.repositories.application_repo import ApplicationRepository
 from app.repositories.dataset_repo import DatasetRepository
+from app.api.routes import auth as auth_routes
+
+_MASTER_OTP_CODES: dict[str, str] = {}
+
+
+def _capture_master_email(db, *, to_email, subject, text_body, html_body=None, dev_note=None):
+    match = re.search(r"MASTER OTP CODE: (\d{6})", dev_note or "")
+    if match:
+        _MASTER_OTP_CODES[to_email.lower()] = match.group(1)
+    return {"sent_smtp": False, "console_logged": True}
 
 # ─── In-memory SQLite test database with StaticPool ──────────────────────────
 
@@ -64,6 +76,14 @@ def _db_override():
     app.dependency_overrides[get_db] = override_get_db
     yield
     app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _master_email_stub():
+    original_send_email = auth_routes.send_email
+    auth_routes.send_email = _capture_master_email
+    yield
+    auth_routes.send_email = original_send_email
 
 
 # ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -120,10 +140,16 @@ def dashboard_token(client):
         ensure_dashboard_users(db)
     resp = client.post(
         "/api/v1/auth/login",
-        json={"username": "admin", "password": "test-dashboard-password"},
+        json={"email": "admin@example.com", "password": "test-dashboard-password"},
     )
     assert resp.status_code == 200, resp.text
-    return resp.json()["access_token"]
+    code = _MASTER_OTP_CODES["admin@example.com"]
+    verified = client.post(
+        "/api/v1/auth/verify-otp",
+        json={"email": "admin@example.com", "code": code},
+    )
+    assert verified.status_code == 200, verified.text
+    return verified.json()["access_token"]
 
 
 def _app_id(client, api_key: str) -> str:
