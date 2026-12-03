@@ -42,7 +42,10 @@ def _alembic_config(url: str) -> Config:
     root = _project_root()
     cfg = Config(os.path.join(root, "alembic.ini"))
     cfg.set_main_option("script_location", os.path.join(root, "alembic"))
-    cfg.set_main_option("sqlalchemy.url", url)
+    # configparser treats "%" as an interpolation marker: a URL-encoded
+    # password (e.g. "%40" for "@") would raise InterpolationSyntaxError.
+    # Doubling it makes configparser render the original value on read.
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     # Keep the application's logging configuration (alembic's fileConfig would
     # reset the root logger to WARN and hide every INFO line).
     cfg.attributes["skip_fileconfig"] = True

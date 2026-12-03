@@ -71,3 +71,28 @@ def test_bootstrap_stamps_when_upgrade_hits_existing_objects(fresh_engine):
     bootstrap_schema(fresh_engine)
 
     assert _version(fresh_engine) == _head_revision()
+
+
+def test_alembic_config_roundtrips_percent_in_url():
+    """URL-encoded passwords (%40 for "@") must survive configparser."""
+    from app.core.schema_bootstrap import _alembic_config
+
+    url = (
+        "postgresql+psycopg2://jolasun:Yankeedudu%4055"
+        "@127.0.0.1:5432/jolasun_analytics"
+    )
+    cfg = _alembic_config(url)
+
+    assert cfg.get_main_option("sqlalchemy.url") == url
+
+
+def test_bootstrap_with_percent_in_url(tmp_path):
+    """Full bootstrap against a URL containing interpolation-breaking %."""
+    db_file = tmp_path / "boot%25x.db"
+    engine = create_engine(f"sqlite:///{db_file}")
+    try:
+        bootstrap_schema(engine)
+        assert _version(engine) == _head_revision()
+        assert db_file.exists()
+    finally:
+        engine.dispose()
