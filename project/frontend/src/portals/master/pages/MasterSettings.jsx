@@ -367,6 +367,7 @@ export default function MasterSettings() {
               ['pawapay_api_key', 'PawaPay API Key', true],
               ['pawapay_webhook_secret', 'PawaPay Webhook Token / Public Key (PEM)', true],
               ['sandbox_checkout_enabled', 'Checkout Sandbox activé (true/false)'],
+              ['fx_buffer_percent', 'Marge fluctuation change FX (% — ex: 2.0)'],
             ].map(([k, label, isSec]) => (
               <div key={k}>
                 <label className="text-[10px] font-bold uppercase text-slate-400">

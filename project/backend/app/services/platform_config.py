@@ -34,6 +34,7 @@ _ENV_FALLBACKS: dict[tuple[str, str], str] = {
     ("payment", "pawapay_api_key"): settings.pawapay_api_key,
     ("payment", "pawapay_webhook_secret"): settings.pawapay_webhook_secret,
     ("payment", "sandbox_checkout_enabled"): "true" if settings.sandbox_checkout_enabled else "false",
+    ("payment", "fx_buffer_percent"): "2.0",
     ("otp", "expire_minutes"): "10",
     ("otp", "resend_cooldown_seconds"): "60",
     ("otp", "max_attempts"): "5",
@@ -68,6 +69,13 @@ def get_bool(db: Session, group_name: str, key: str, default: bool = False) -> b
 def get_int(db: Session, group_name: str, key: str, default: int = 0) -> int:
     try:
         return int(get_setting(db, group_name, key, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def get_float(db: Session, group_name: str, key: str, default: float = 0.0) -> float:
+    try:
+        return float(get_setting(db, group_name, key, str(default)))
     except (TypeError, ValueError):
         return default
 

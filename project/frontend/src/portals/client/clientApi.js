@@ -44,9 +44,15 @@ export const clientApi = {
   rotateAppKey: (appId) => http.post(`/api/v1/client/portal/apps/${encodeURIComponent(appId)}/rotate-key`, {}),
   deleteApp: (appId) => http.delete(`/api/v1/client/portal/apps/${encodeURIComponent(appId)}`),
   restoreApp: (appId) => http.post(`/api/v1/client/portal/apps/${encodeURIComponent(appId)}/restore`, {}),
+  getAppIntegrationGuide: (appId, language = 'fr') =>
+    http.get(`/api/v1/client/portal/apps/${encodeURIComponent(appId)}/integration-guide?language=${encodeURIComponent(language)}`),
   getHistory: (limit = 50) => http.get(`/api/v1/client/portal/history?limit=${limit}`),
   getHistoryDetail: (runId) => http.get(`/api/v1/client/portal/history/${encodeURIComponent(runId)}`),
   getTeam: () => http.get('/api/v1/client/portal/team'),
+  sendMemberIntegrationGuide: (memberId, language = 'fr') =>
+    http.post(`/api/v1/client/portal/team/${encodeURIComponent(memberId)}/send-integration-guide`, { language }),
+  sendInvitationIntegrationGuide: (invitationId, language = 'fr') =>
+    http.post(`/api/v1/client/portal/team/invitations/${encodeURIComponent(invitationId)}/send-integration-guide`, { language }),
   getSessions: () => http.get('/api/v1/client/portal/sessions'),
   getAuditLogs: (limit = 100) => http.get(`/api/v1/client/portal/audit-logs?limit=${limit}`),
   revokeCurrentSession: () => http.delete('/api/v1/client/portal/sessions/current'),

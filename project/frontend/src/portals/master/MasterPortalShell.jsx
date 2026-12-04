@@ -89,7 +89,8 @@ export default function MasterPortalShell({ user, onLogout, onGoToLanding }) {
           { id: 'plans', label: isFr ? 'Plans & Quotas' : 'Plans & Quotas', icon: CreditCard },
           { id: 'currencies', label: isFr ? 'Devises & Taux' : 'Currencies & Rates', icon: DollarSign },
           { id: 'addons', label: 'Add-ons', icon: Package },
-          { id: 'payments', label: isFr ? 'Paiements & Leads' : 'Payments & Leads', icon: Inbox },
+          { id: 'payments', label: isFr ? 'Paiements' : 'Payments', icon: CreditCard },
+          { id: 'leads', label: isFr ? 'Leads Contact' : 'Sales Leads', icon: Inbox },
         ],
       },
       {
@@ -293,7 +294,8 @@ export default function MasterPortalShell({ user, onLogout, onGoToLanding }) {
           {activeTab === 'plans' && <MasterPlans />}
           {activeTab === 'currencies' && <MasterCurrencies />}
           {activeTab === 'addons' && <MasterAddons />}
-          {activeTab === 'payments' && <MasterPaymentsLeads />}
+          {activeTab === 'payments' && <MasterPaymentsLeads forcedTab="payments" />}
+          {activeTab === 'leads' && <MasterPaymentsLeads forcedTab="leads" />}
           {activeTab === 'cms' && <MasterCms />}
           {activeTab === 'email-templates' && <MasterEmailTemplates />}
           {activeTab === 'settings' && <MasterSettings />}

@@ -57,9 +57,6 @@ export default function LandingPage({ onGoToLogin, onGoToRegister }) {
   const { language, toggleLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
 
-  const [copiedCmd, setCopiedCmd] = useState(false);
-  const [copiedSnippet, setCopiedSnippet] = useState(false);
-  const [sdkTab, setSdkTab] = useState('ts');
   const [billingCycle, setBillingCycle] = useState('monthly'); // 'monthly' | 'yearly'
   const [health, setHealth] = useState(null);
 
@@ -128,65 +125,6 @@ export default function LandingPage({ onGoToLogin, onGoToRegister }) {
     };
   }, []);
 
-  const handleCopyCmd = (text) => {
-    navigator.clipboard.writeText(text);
-    setCopiedCmd(true);
-    setTimeout(() => setCopiedCmd(false), 2000);
-  };
-
-  const handleCopySnippet = (text) => {
-    navigator.clipboard.writeText(text);
-    setCopiedSnippet(true);
-    setTimeout(() => setCopiedSnippet(false), 2000);
-  };
-
-  const sdkSnippets = {
-    ts: `import { AnalyticsClient } from 'open-analytics-ai';
-
-// 1. Initialiser le client (URL de production préconfigurée)
-const client = new AnalyticsClient();
-
-// 2. Analyser vos données en 1 seule ligne
-const report = await client.quickAnalyze({
-  data: [
-    { date: '2026-11-01', ventes: 150, visiteurs: 3200, panier_moyen: 45.2 },
-    { date: '2026-11-02', ventes: 180, visiteurs: 3500, panier_moyen: 48.0 },
-    { date: '2026-11-03', ventes: 120, visiteurs: 2900, panier_moyen: 42.1 }
-  ],
-  language: '${language}'
-});
-
-// 3. Exploiter les insights et le plan d'action
-console.log(report.insights);
-console.log(report.ai_interpretation.action_plan);`,
-    py: `import requests
-
-# Appel universel REST API
-response = requests.post(
-    "${getApiBase()}/api/v1/analyze/quick",
-    json={
-        "data": [
-            {"date": "2026-11-01", "ventes": 150, "visiteurs": 3200},
-            {"date": "2026-11-02", "ventes": 180, "visiteurs": 3500}
-        ],
-        "language": "${language}",
-        "include_ai": True
-    }
-)
-report = response.json()
-print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"))`,
-    curl: `curl -X POST "${getApiBase()}/api/v1/analyze/quick" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "data": [
-      {"date": "2026-11-01", "ventes": 150, "marge": 45.2},
-      {"date": "2026-11-02", "ventes": 180, "marge": 48.0}
-    ],
-    "language": "${language}",
-    "include_ai": true
-  }'`
-  };
-
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans selection:bg-indigo-500 selection:text-white transition-colors">
       
@@ -211,10 +149,10 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
           {/* Nav Links */}
           <nav className="hidden md:flex items-center space-x-6 text-xs font-semibold text-slate-600 dark:text-slate-300">
             <a href="#features" className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
-              {t('landing.nav_features', 'Fonctionnalités')}
+              {t('landing.nav_features', 'Avantages')}
             </a>
-            <a href="#sdk" className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
-              {t('landing.nav_sdk', 'SDK & Code')}
+            <a href="#how-it-works" className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+              {t('landing.nav_solutions', 'Comment ça marche')}
             </a>
             <a href="#pricing" className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
               {t('landing.nav_pricing', 'Tarifs')}
@@ -304,27 +242,12 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
               </button>
 
               <button
-                onClick={() => onGoToRegister('free')}
+                onClick={() => document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth' })}
                 className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-600 text-slate-800 dark:text-slate-200 font-bold text-sm shadow-sm flex items-center justify-center space-x-2 transition-all"
               >
-                <Terminal className="h-4 w-4 text-indigo-500" />
-                <span>{t('landing.cta_test', 'Tester le Moteur en Direct')}</span>
+                <TrendingUp className="h-4 w-4 text-indigo-500" />
+                <span>{t('landing.cta_test', 'Voir les Offres & Tarifs')}</span>
               </button>
-            </div>
-
-            {/* Quick npm install command bar */}
-            <div className="pt-4 flex items-center justify-center">
-              <div className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-950 text-slate-300 border border-slate-800 font-mono text-xs shadow-inner">
-                <span className="text-indigo-400 select-none">$</span>
-                <span className="font-semibold text-white">npm install open-analytics-ai</span>
-                <button
-                  onClick={() => handleCopyCmd('npm install open-analytics-ai')}
-                  className="ml-2 text-slate-400 hover:text-white transition-colors"
-                  title="Copier la commande"
-                >
-                  {copiedCmd ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                </button>
-              </div>
             </div>
             {exchangeRateMeta?.source && (
               <p className="pt-2 text-[10px] text-slate-400 text-center">
@@ -467,88 +390,86 @@ print("Synthèse :", report.get("ai_interpretation", {}).get("executive_summary"
         </div>
       </section>
 
-      {/* 5. Developer Experience & Code Tabs */}
-      <section id="sdk" className="py-20 bg-slate-900 text-white border-y border-slate-800">
+      {/* 5. How it works & Executive Value Showcase */}
+      <section id="how-it-works" className="py-20 bg-slate-900 text-white border-y border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col lg:flex-row items-center justify-between gap-12">
-            <div className="max-w-lg space-y-4">
+            <div className="max-w-lg space-y-5">
               <div className="text-xs font-mono uppercase tracking-wider text-indigo-400 font-bold">
-                DEVELOPER FIRST
+                {t('landing.solutions_kicker', 'PILOTAGE & ROI IMMÉDIAT')}
               </div>
               <h3 className="text-3xl font-extrabold tracking-tight">
-                {t('landing.sdk_title', 'Prêt pour les développeurs en quelques secondes')}
+                {t('landing.sdk_title', 'Des chiffres bruts aux décisions rentables en 3 étapes')}
               </h3>
               <p className="text-sm text-slate-300 leading-relaxed">
-                {t('landing.sdk_subtitle', "Conçu avec une expérience développeur soignée. Une seule commande et une fonction pour alimenter votre produit.")}
+                {t('landing.sdk_subtitle', "Pas besoin de recruter une équipe data ni de construire des tableaux complexes : l'outil identifie vos leviers de croissance automatiquement.")}
               </p>
 
-              <div className="space-y-3 pt-2">
-                <div className="flex items-center space-x-3 text-xs text-slate-300">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-                  <span>Disponible sur le registre public npm (`open-analytics-ai`)</span>
+              <div className="space-y-3.5 pt-2">
+                <div className="flex items-start space-x-3 text-xs text-slate-200">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>{t('landing.step_1_text', '1. Centralisez vos données ventes, clients ou finance en quelques secondes.')}</span>
                 </div>
-                <div className="flex items-center space-x-3 text-xs text-slate-300">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-                  <span>Zéro dépendance dans vos paquets (utilise fetch natif)</span>
+                <div className="flex items-start space-x-3 text-xs text-slate-200">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>{t('landing.step_2_text', '2. Détectez les véritables causes de variation et les signaux faibles critiques.')}</span>
                 </div>
-                <div className="flex items-center space-x-3 text-xs text-slate-300">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-                  <span>Typage TypeScript strict avec autocomplétion VS Code</span>
+                <div className="flex items-start space-x-3 text-xs text-slate-200">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>{t('landing.step_3_text', '3. Recevez un rapport exécutif bilingue et un plan d’actions priorisé pour vos équipes.')}</span>
                 </div>
               </div>
 
-              <div className="pt-4 flex items-center space-x-3">
+              <div className="pt-3 flex flex-wrap items-center gap-3">
                 <button
-                  onClick={() => handleCopyCmd('npm install open-analytics-ai')}
-                  className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 font-bold text-xs flex items-center space-x-2 transition-colors shadow-lg shadow-indigo-600/30"
+                  onClick={() => onGoToRegister && onGoToRegister('free')}
+                  className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 font-bold text-xs flex items-center space-x-2 transition-colors shadow-lg shadow-indigo-600/30"
                 >
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>{copiedCmd ? 'Copié !' : 'npm install open-analytics-ai'}</span>
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>{t('landing.cta_trial', "Démarrer l'Essai Gratuit (14 jours)")}</span>
                 </button>
+                <span className="text-[11px] text-slate-400">
+                  {t('landing.api_hint', 'Connecteurs & guide d’intégration inclus dans votre espace')}
+                </span>
               </div>
             </div>
 
-            {/* Code Tabs Card */}
-            <div className="w-full lg:w-7/12 rounded-3xl bg-slate-950 border border-slate-800 shadow-2xl overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between bg-slate-950">
-                <div className="flex items-center space-x-2">
-                  <button
-                    onClick={() => setSdkTab('ts')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold font-mono transition-colors ${
-                      sdkTab === 'ts' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    TypeScript / Node.js
-                  </button>
-                  <button
-                    onClick={() => setSdkTab('py')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold font-mono transition-colors ${
-                      sdkTab === 'py' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    Python (Requests)
-                  </button>
-                  <button
-                    onClick={() => setSdkTab('curl')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold font-mono transition-colors ${
-                      sdkTab === 'curl' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    cURL (CLI)
-                  </button>
+            {/* Executive Report Visual Preview Card */}
+            <div className="w-full lg:w-7/12 rounded-3xl bg-slate-950 border border-slate-800 shadow-2xl p-6 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-400">
+                    {t('landing.preview_badge', 'APERÇU RAPPORT DIRIGEANT')}
+                  </p>
+                  <h4 className="text-sm font-bold text-white mt-0.5">
+                    {t('landing.preview_title', 'Synthèse Performance Mensuelle — Direction')}
+                  </h4>
                 </div>
-
-                <button
-                  onClick={() => handleCopySnippet(sdkSnippets[sdkTab])}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-                  title="Copier le code"
-                >
-                  {copiedSnippet ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
-                </button>
+                <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 text-[11px] font-bold">
+                  {t('landing.preview_status', 'Croissance +18,4 %')}
+                </span>
               </div>
-
-              <div className="p-6 font-mono text-xs text-slate-300 leading-relaxed overflow-x-auto max-h-[380px]">
-                <pre>{sdkSnippets[sdkTab]}</pre>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold">{t('landing.preview_kpi_1', 'Facteur principal')}</p>
+                  <p className="text-sm font-extrabold text-white mt-1">{t('landing.preview_kpi_1_val', 'Panier moyen +12 %')}</p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold">{t('landing.preview_kpi_2', 'Point de vigilance')}</p>
+                  <p className="text-sm font-extrabold text-amber-400 mt-1">{t('landing.preview_kpi_2_val', 'Rétention segment B -4 %')}</p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold">{t('landing.preview_kpi_3', 'Gain estimé')}</p>
+                  <p className="text-sm font-extrabold text-emerald-400 mt-1">{t('landing.preview_kpi_3_val', 'ROI sous 15 jours')}</p>
+                </div>
+              </div>
+              <div className="p-4 rounded-2xl bg-indigo-950/40 border border-indigo-500/30 text-xs text-slate-200 leading-relaxed">
+                <p className="font-bold text-indigo-300 mb-1">
+                  {t('landing.preview_action_title', 'Plan d’action recommandé (horizon 7 jours) :')}
+                </p>
+                <p>
+                  {t('landing.preview_action_body', '1. Réallouer 20 % du budget acquisition vers le canal le plus rentable · 2. Relancer les clients inactifs du segment B · 3. Suivre le comparatif hebdomadaire automatique.')}
+                </p>
               </div>
             </div>
           </div>

@@ -273,6 +273,7 @@ from app.models.saas_tenant import (  # noqa: E402, F401
     OrgAddon,
     OrgInvitation,
     OrgMember,
+    OrgMemberAppAccess,
     OrgMemberRole,
     OrgSession,
     OrgRolePermission,

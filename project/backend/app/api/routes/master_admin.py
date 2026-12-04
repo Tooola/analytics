@@ -327,6 +327,7 @@ class AdminCreateOrgRequest(BaseModel):
     custom_max_apps: int | None = None
     custom_max_members: int | None = None
     custom_history_days: int | None = None
+    custom_trial_days: int | None = Field(default=None, ge=0, le=365)
     language: str | None = Field(default=None, max_length=5)
 
 
@@ -406,6 +407,11 @@ def create_organization_manual(
         st_enum = OrgStatus.active
 
     now = datetime.now(timezone.utc)
+    effective_trial_days = (
+        body.custom_trial_days
+        if body.custom_trial_days is not None
+        else int(plan.trial_days or 14)
+    )
     org = Organization(
         name=body.org_name.strip(),
         slug=_unique_org_slug(db, _slugify(body.org_name)),
@@ -416,7 +422,12 @@ def create_organization_manual(
         plan_id=plan.id,
         billing_cycle=body.billing_cycle if body.billing_cycle in ("monthly", "yearly") else "monthly",
         status=st_enum,
-        sub_valid_until=now + timedelta(days=365 if body.billing_cycle == "yearly" else 30),
+        trial_ends_at=(now + timedelta(days=effective_trial_days)) if st_enum == OrgStatus.trial else None,
+        sub_valid_until=(
+            now + timedelta(days=effective_trial_days)
+            if st_enum == OrgStatus.trial
+            else now + timedelta(days=365 if body.billing_cycle == "yearly" else 30)
+        ),
         created_via_admin=True,
         onboarding_completed=True,
         onboarding_step=5,
@@ -1545,6 +1556,7 @@ _SETTINGS_SCHEMA: list[tuple[str, str, bool]] = [
     ("payment", "pawapay_api_key", True),
     ("payment", "pawapay_webhook_secret", True),
     ("payment", "sandbox_checkout_enabled", False),
+    ("payment", "fx_buffer_percent", False),
     ("ai", "provider", False),
     ("ai", "groq_api_key", True),
     ("otp", "expire_minutes", False),

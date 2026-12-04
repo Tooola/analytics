@@ -4,12 +4,13 @@ import { useLanguage } from '../../../i18n/LanguageContext';
 import { masterApi } from '../masterApi';
 import { useConfirm } from '../../../shared/components/ConfirmDialog';
 
-export default function MasterPaymentsLeads() {
+export default function MasterPaymentsLeads({ forcedTab = null }) {
   const { language } = useLanguage();
   const confirm = useConfirm();
   const isFr = language === 'fr';
 
-  const [tab, setTab] = useState('payments');
+  const [tab, setTab] = useState(forcedTab || 'payments');
+  const activeView = forcedTab || tab;
   const [payments, setPayments] = useState([]);
   const [leads, setLeads] = useState([]);
   const [orgs, setOrgs] = useState([]);
@@ -152,27 +153,34 @@ export default function MasterPaymentsLeads() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-widest text-indigo-600 dark:text-indigo-400">
-            FACTURATION & PIPELINE
+            {activeView === 'leads' ? 'PIPELINE COMMERCIAL' : 'FACTURATION'}
           </p>
           <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">
-            {isFr ? 'Paiements & Demandes Sur-Mesure' : 'Payments & Enterprise Leads'}
+            {forcedTab === 'payments'
+              ? (isFr ? 'Paiements & Transactions' : 'Payments & Transactions')
+              : forcedTab === 'leads'
+              ? (isFr ? 'Leads Contact & Demandes Sur-Mesure' : 'Contact Leads & Custom Inquiries')
+              : (isFr ? 'Paiements & Demandes Sur-Mesure' : 'Payments & Enterprise Leads')}
           </h1>
         </div>
-        <button
-          onClick={() => setManualOpen(true)}
-          className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5"
-        >
-          <Plus className="h-4 w-4" />
-          <span>{isFr ? 'Enregistrer paiement manuel' : 'Record Manual Payment'}</span>
-        </button>
+        {activeView === 'payments' && (
+          <button
+            onClick={() => setManualOpen(true)}
+            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{isFr ? 'Enregistrer paiement manuel' : 'Record Manual Payment'}</span>
+          </button>
+        )}
       </div>
 
-      {/* Sub-tabs */}
+      {/* Sub-tabs (shown only when not pinned by MasterPortalShell) */}
+      {!forcedTab && (
       <div className="inline-flex p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 gap-1">
         <button
           onClick={() => setTab('payments')}
           className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
-            tab === 'payments' ? 'bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300' : 'text-slate-500'
+            activeView === 'payments' ? 'bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300' : 'text-slate-500'
           }`}
         >
           <CreditCard className="h-3.5 w-3.5" />
@@ -181,13 +189,14 @@ export default function MasterPaymentsLeads() {
         <button
           onClick={() => setTab('leads')}
           className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
-            tab === 'leads' ? 'bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300' : 'text-slate-500'
+            activeView === 'leads' ? 'bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300' : 'text-slate-500'
           }`}
         >
           <Inbox className="h-3.5 w-3.5" />
           <span>{isFr ? 'Leads Contact' : 'Contact Leads'} ({leads.length})</span>
         </button>
       </div>
+      )}
 
       {error && <div className="p-3 rounded-xl bg-red-50 text-red-600 text-xs">{error}</div>}
       {feedback && (
@@ -197,7 +206,7 @@ export default function MasterPaymentsLeads() {
         </div>
       )}
 
-      {tab === 'payments' ? (
+      {activeView === 'payments' ? (
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200/80 dark:border-slate-800 text-[10px] uppercase tracking-wider text-slate-500 font-bold">

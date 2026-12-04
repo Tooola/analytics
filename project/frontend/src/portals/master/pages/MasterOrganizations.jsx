@@ -22,6 +22,7 @@ export default function MasterOrganizations() {
   const isFr = language === 'fr';
   const [orgs, setOrgs] = useState([]);
   const [plans, setPlans] = useState([]);
+  const [currencies, setCurrencies] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -37,6 +38,7 @@ export default function MasterOrganizations() {
     org_name: '',
     org_type: 'enterprise',
     country: 'BJ',
+    currency: '',
     phone: '',
     plan_slug: 'enterprise',
     billing_cycle: 'monthly',
@@ -49,6 +51,7 @@ export default function MasterOrganizations() {
     custom_max_apps: '',
     custom_max_members: '',
     custom_history_days: '',
+    custom_trial_days: '',
   });
 
   // Edit Modal
@@ -61,7 +64,7 @@ export default function MasterOrganizations() {
     setLoading(true);
     setError('');
     try {
-      const [oList, pList] = await Promise.all([
+      const [oList, pList, cList] = await Promise.all([
         masterApi.getOrganizations({
           search: debouncedSearch,
           plan_slug: planFilter,
@@ -69,9 +72,11 @@ export default function MasterOrganizations() {
           include_archived: statusFilter === 'archived',
         }),
         masterApi.getPlans(),
+        masterApi.getCurrencies(),
       ]);
       setOrgs(oList || []);
       setPlans(pList || []);
+      setCurrencies(cList || []);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -102,14 +107,36 @@ export default function MasterOrganizations() {
     try {
       const payload = {
         ...createForm,
+        currency: createForm.currency || null,
+        phone: createForm.phone || null,
         custom_max_requests: createForm.custom_max_requests !== '' ? Number(createForm.custom_max_requests) : null,
         custom_max_apps: createForm.custom_max_apps !== '' ? Number(createForm.custom_max_apps) : null,
         custom_max_members: createForm.custom_max_members !== '' ? Number(createForm.custom_max_members) : null,
         custom_history_days: createForm.custom_history_days !== '' ? Number(createForm.custom_history_days) : null,
+        custom_trial_days: createForm.custom_trial_days !== '' ? Number(createForm.custom_trial_days) : null,
       };
       await masterApi.createOrganization(payload);
       setCreateOpen(false);
       setCreateError('');
+      setCreateForm({
+        org_name: '',
+        org_type: 'enterprise',
+        country: 'BJ',
+        currency: '',
+        phone: '',
+        plan_slug: plans[0]?.slug || 'enterprise',
+        billing_cycle: 'monthly',
+        status: 'active',
+        owner_first_name: '',
+        owner_last_name: '',
+        owner_email: '',
+        owner_password: '',
+        custom_max_requests: '',
+        custom_max_apps: '',
+        custom_max_members: '',
+        custom_history_days: '',
+        custom_trial_days: '',
+      });
       setFeedback(isFr ? 'Organisation créée et activée avec succès.' : 'Organization created and activated.');
       await loadData();
     } catch (err) {
@@ -508,7 +535,9 @@ export default function MasterOrganizations() {
       </div>
 
       {/* Create Modal */}
-      {createOpen && (
+      {createOpen && (() => {
+        const selectedPlan = plans.find((p) => p.slug === createForm.plan_slug);
+        return (
         <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
@@ -523,107 +552,236 @@ export default function MasterOrganizations() {
               </div>
             )}
             <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <input
-                required
-                placeholder="Nom organisation *"
-                value={createForm.org_name}
-                onChange={(e) => setCreateForm({ ...createForm, org_name: e.target.value })}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
-              />
-              <select
-                value={createForm.country}
-                onChange={(e) => setCreateForm({ ...createForm, country: e.target.value })}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950"
-              >
-                {countries.map((c) => (
-                  <option key={c.isoCode} value={c.isoCode}>
-                    {c.name} ({c.isoCode})
-                  </option>
-                ))}
-              </select>
-              <select
-                value={createForm.plan_slug}
-                onChange={(e) => setCreateForm({ ...createForm, plan_slug: e.target.value })}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950"
-              >
-                {plans.map((p) => (
-                  <option key={p.id} value={p.slug}>
-                    {p.name_fr} ({p.slug})
-                  </option>
-                ))}
-              </select>
-              <select
-                value={createForm.billing_cycle}
-                onChange={(e) => setCreateForm({ ...createForm, billing_cycle: e.target.value })}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950"
-              >
-                <option value="monthly">Monthly</option>
-                <option value="yearly">Yearly</option>
-              </select>
-              <input
-                required
-                placeholder="Prénom propriétaire *"
-                value={createForm.owner_first_name}
-                onChange={(e) => setCreateForm({ ...createForm, owner_first_name: e.target.value })}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
-              />
-              <input
-                required
-                placeholder="Nom propriétaire *"
-                value={createForm.owner_last_name}
-                onChange={(e) => setCreateForm({ ...createForm, owner_last_name: e.target.value })}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
-              />
-              <input
-                required
-                type="email"
-                placeholder="Email propriétaire *"
-                value={createForm.owner_email}
-                onChange={(e) => setCreateForm({ ...createForm, owner_email: e.target.value })}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
-              />
-              <input
-                type="password"
-                placeholder={
-                  isFr
-                    ? 'Mot de passe propriétaire (optionnel — 8+ chars)'
-                    : 'Owner password (optional — 8+ chars)'
-                }
-                value={createForm.owner_password}
-                onChange={(e) => setCreateForm({ ...createForm, owner_password: e.target.value })}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
-              />
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Nom organisation *' : 'Organization name *'}</label>
+                <input
+                  required
+                  placeholder={isFr ? 'Ex: Acme Corp' : 'Ex: Acme Corp'}
+                  value={createForm.org_name}
+                  onChange={(e) => setCreateForm({ ...createForm, org_name: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Type d’organisation' : 'Organization type'}</label>
+                <select
+                  value={createForm.org_type}
+                  onChange={(e) => setCreateForm({ ...createForm, org_type: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950"
+                >
+                  <option value="enterprise">{isFr ? 'Entreprise / PME' : 'Enterprise / SMB'}</option>
+                  <option value="startup">Startup / SaaS</option>
+                  <option value="ecommerce">E-commerce / Retail</option>
+                  <option value="fintech">Finance / Fintech</option>
+                  <option value="agency">{isFr ? 'Agence / Cabinet' : 'Agency / Consultancy'}</option>
+                  <option value="vip">{isFr ? 'Compte VIP / Partenaire' : 'VIP / Partner'}</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Pays' : 'Country'}</label>
+                <select
+                  value={createForm.country}
+                  onChange={(e) => setCreateForm({ ...createForm, country: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950"
+                >
+                  {countries.map((c) => (
+                    <option key={c.isoCode} value={c.isoCode}>
+                      {c.name} ({c.isoCode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Devise de facturation' : 'Billing currency'}</label>
+                <select
+                  value={createForm.currency}
+                  onChange={(e) => setCreateForm({ ...createForm, currency: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950"
+                >
+                  <option value="">{isFr ? 'Auto (selon le pays)' : 'Auto (from country)'}</option>
+                  {currencies.map((cur) => (
+                    <option key={cur.code} value={cur.code}>
+                      {cur.code} ({cur.symbol})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Téléphone' : 'Phone'}</label>
+                <input
+                  placeholder="+229..."
+                  value={createForm.phone}
+                  onChange={(e) => setCreateForm({ ...createForm, phone: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Plan attribué' : 'Assigned plan'}</label>
+                <select
+                  value={createForm.plan_slug}
+                  onChange={(e) => setCreateForm({ ...createForm, plan_slug: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950"
+                >
+                  {plans.map((p) => (
+                    <option key={p.id} value={p.slug}>
+                      {isFr ? p.name_fr : (p.name_en || p.name_fr)} ({p.slug})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Cycle de facturation' : 'Billing cycle'}</label>
+                <select
+                  value={createForm.billing_cycle}
+                  onChange={(e) => setCreateForm({ ...createForm, billing_cycle: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950"
+                >
+                  <option value="monthly">{isFr ? 'Mensuel' : 'Monthly'}</option>
+                  <option value="yearly">{isFr ? 'Annuel' : 'Yearly'}</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Statut initial' : 'Initial status'}</label>
+                <select
+                  value={createForm.status}
+                  onChange={(e) => setCreateForm({ ...createForm, status: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950"
+                >
+                  <option value="active">{isFr ? 'Active (immédiate)' : 'Active'}</option>
+                  <option value="trial">{isFr ? 'Trial (essai gratuit)' : 'Trial'}</option>
+                  <option value="onboarding">Onboarding</option>
+                </select>
+              </div>
+
+              {selectedPlan && (
+                <div className="sm:col-span-2 p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-900 text-[11px] text-indigo-800 dark:text-indigo-200 flex flex-wrap gap-x-4 gap-y-1">
+                  <span><strong>{isFr ? 'Défauts du plan' : 'Plan defaults'}:</strong></span>
+                  <span>{selectedPlan.max_requests < 0 ? '∞' : selectedPlan.max_requests} req/mois</span>
+                  <span>{selectedPlan.max_apps < 0 ? '∞' : selectedPlan.max_apps} apps</span>
+                  <span>{selectedPlan.max_members < 0 ? '∞' : selectedPlan.max_members} {isFr ? 'membres' : 'members'}</span>
+                  <span>{selectedPlan.history_days < 0 ? '∞' : `${selectedPlan.history_days}j`} {isFr ? 'historique' : 'history'}</span>
+                  <span>{selectedPlan.trial_days ?? 14}j trial</span>
+                  <span>IA: {selectedPlan.ai_enabled ? 'ON' : 'OFF'}</span>
+                  <span>Support: {selectedPlan.support_level}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Prénom propriétaire *' : 'Owner first name *'}</label>
+                <input
+                  required
+                  value={createForm.owner_first_name}
+                  onChange={(e) => setCreateForm({ ...createForm, owner_first_name: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Nom propriétaire *' : 'Owner last name *'}</label>
+                <input
+                  required
+                  value={createForm.owner_last_name}
+                  onChange={(e) => setCreateForm({ ...createForm, owner_last_name: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Email propriétaire *' : 'Owner email *'}</label>
+                <input
+                  required
+                  type="email"
+                  value={createForm.owner_email}
+                  onChange={(e) => setCreateForm({ ...createForm, owner_email: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Mot de passe (optionnel)' : 'Password (optional)'}</label>
+                <input
+                  type="password"
+                  placeholder={isFr ? '8+ car. (vide = mail activation)' : '8+ chars (empty = setup email)'}
+                  value={createForm.owner_password}
+                  onChange={(e) => setCreateForm({ ...createForm, owner_password: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
               <p className="sm:col-span-2 text-[10px] text-slate-400 -mt-1">
                 {isFr
                   ? 'Vide = email d’activation envoyé au propriétaire (lien valable 7 jours pour choisir son mot de passe).'
                   : 'Empty = an activation e-mail is sent to the owner (7-day link to choose their password).'}
               </p>
-              <input
-                type="number"
-                placeholder="Override max_requests (-1 = illimité)"
-                value={createForm.custom_max_requests}
-                onChange={(e) => setCreateForm({ ...createForm, custom_max_requests: e.target.value })}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
-              />
-              <input
-                type="number"
-                placeholder="Override max_apps (-1 = illimité)"
-                value={createForm.custom_max_apps}
-                onChange={(e) => setCreateForm({ ...createForm, custom_max_apps: e.target.value })}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
-              />
+
+              <div className="sm:col-span-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  {isFr ? 'Surcharge des quotas du plan (laisser vide = valeurs du plan)' : 'Override plan quotas (blank = plan defaults)'}
+                </p>
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Max requêtes / mois (-1 = ∞)' : 'Max requests / mo (-1 = ∞)'}</label>
+                <input
+                  type="number"
+                  placeholder={selectedPlan ? String(selectedPlan.max_requests) : ''}
+                  value={createForm.custom_max_requests}
+                  onChange={(e) => setCreateForm({ ...createForm, custom_max_requests: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Nombre max d’applications (-1 = ∞)' : 'Max applications (-1 = ∞)'}</label>
+                <input
+                  type="number"
+                  placeholder={selectedPlan ? String(selectedPlan.max_apps) : ''}
+                  value={createForm.custom_max_apps}
+                  onChange={(e) => setCreateForm({ ...createForm, custom_max_apps: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Nombre max de membres (-1 = ∞)' : 'Max team members (-1 = ∞)'}</label>
+                <input
+                  type="number"
+                  placeholder={selectedPlan ? String(selectedPlan.max_members) : ''}
+                  value={createForm.custom_max_members}
+                  onChange={(e) => setCreateForm({ ...createForm, custom_max_members: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Rétention historique (jours, -1 = ∞)' : 'History retention (days, -1 = ∞)'}</label>
+                <input
+                  type="number"
+                  placeholder={selectedPlan ? String(selectedPlan.history_days) : ''}
+                  value={createForm.custom_history_days}
+                  onChange={(e) => setCreateForm({ ...createForm, custom_history_days: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              {createForm.status === 'trial' && (
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Durée d’essai (jours)' : 'Trial days'}</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="365"
+                    placeholder={selectedPlan ? String(selectedPlan.trial_days ?? 14) : '14'}
+                    value={createForm.custom_trial_days}
+                    onChange={(e) => setCreateForm({ ...createForm, custom_trial_days: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                  />
+                </div>
+              )}
               <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setCreateOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold">
                   {isFr ? 'Annuler' : 'Cancel'}
                 </button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-600 text-white font-bold">
+                <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold">
                   {isFr ? 'Créer et activer' : 'Create & Activate'}
                 </button>
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Edit Modal */}
       {editingOrg && (

@@ -84,6 +84,7 @@ def ensure_saas_schema(engine: Engine) -> None:
             "account_purge_after": "TIMESTAMP NULL",
             "setup_token_hash": "VARCHAR(64) NULL",
             "setup_token_expires_at": "TIMESTAMP NULL",
+            "all_apps_access": "BOOLEAN NOT NULL DEFAULT TRUE",
         }
         for column, sql_type in member_additions.items():
             if column not in member_columns:
@@ -97,6 +98,22 @@ def ensure_saas_schema(engine: Engine) -> None:
                                 "ON org_members (setup_token_hash)"
                             )
                         )
+
+    inv_columns = _get_columns(engine, "org_invitations")
+    if inv_columns:
+        inv_additions = {
+            "all_apps_access": "BOOLEAN NOT NULL DEFAULT TRUE",
+            "allowed_app_ids_json": "TEXT NULL",
+        }
+        for column, sql_type in inv_additions.items():
+            if column not in inv_columns:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE org_invitations ADD COLUMN {column} {sql_type}"))
+
+    if not inspect(engine).has_table("org_member_app_access") and _get_columns(engine, "org_members"):
+        from app.models.saas_tenant import OrgMemberAppAccess
+
+        OrgMemberAppAccess.__table__.create(bind=engine, checkfirst=True)
 
     session_columns = _get_columns(engine, "org_sessions")
     if session_columns and "impersonator_username" not in session_columns:

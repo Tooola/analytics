@@ -324,7 +324,14 @@ def complete_payment(
             billing_cycle=cycle,
             plan_slug=plan.slug,
             payment_type="subscription",
-            metadata_json=json.dumps({"onboarding": True}),
+            metadata_json=json.dumps(
+                {
+                    "onboarding": True,
+                    "rate_from_usd": converted.get("rate_from_usd"),
+                    "effective_rate_from_usd": converted.get("effective_rate_from_usd"),
+                    "fx_buffer_percent": converted.get("fx_buffer_percent"),
+                }
+            ),
             status="succeeded",
             completed_at=now,
         )
@@ -381,7 +388,15 @@ def complete_payment(
         billing_cycle=cycle,
         plan_slug=plan.slug,
         payment_type="subscription",
-        metadata_json=json.dumps({"phone": body.phone or org.phone, "onboarding": True}),
+        metadata_json=json.dumps(
+            {
+                "phone": body.phone or org.phone,
+                "onboarding": True,
+                "rate_from_usd": converted.get("rate_from_usd"),
+                "effective_rate_from_usd": converted.get("effective_rate_from_usd"),
+                "fx_buffer_percent": converted.get("fx_buffer_percent"),
+            }
+        ),
         status="pending",
     )
     db.add(payment)

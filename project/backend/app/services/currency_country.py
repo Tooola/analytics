@@ -22,7 +22,7 @@ from app.services.currency_market import (
     STATIC_USD_BUFFER_RATES,
     ensure_currency_buffer,
 )
-from app.services.platform_config import get_bool
+from app.services.platform_config import get_bool, get_float
 
 # Standard ISO region-to-currency baseline for backend fallback when client
 # doesn't supply currency from `country-state-city` (or for server-side validation).
@@ -181,27 +181,38 @@ def resolve_currency_rate(db: Session, currency_code: str | None) -> CurrencyRat
     )
 
 
-def convert_usd_amount(db: Session, amount_usd: float, target_currency: str) -> dict[str, Any]:
-    """Convert an amount in USD to the target currency using DB rates & clean rounding."""
-    rate = resolve_currency_rate(db, target_currency)
-    raw = float(amount_usd) * float(rate.rate_from_usd)
-    if rate.decimals == 0:
+def _round_currency_amount(raw: float, code: str, decimals: int) -> float:
+    if decimals == 0:
         if raw == 0:
-            amount = 0.0
-        elif rate.code in ("XOF", "XAF"):
-            amount = float(int(round(raw / 100.0) * 100))
-        else:
-            amount = float(round(raw))
-    else:
-        amount = round(raw, rate.decimals)
+            return 0.0
+        if code in ("XOF", "XAF"):
+            return float(int(round(raw / 100.0) * 100))
+        return float(round(raw))
+    return round(raw, decimals)
+
+
+def convert_usd_amount(db: Session, amount_usd: float, target_currency: str) -> dict[str, Any]:
+    """Convert an amount in USD to the target currency with configurable FX spread buffer."""
+    rate = resolve_currency_rate(db, target_currency)
+    raw_buffer = get_float(db, "payment", "fx_buffer_percent", 2.0)
+    buffer_pct = 0.0 if rate.code == "USD" else max(0.0, min(25.0, raw_buffer))
+    effective_rate = float(rate.rate_from_usd) * (1.0 + (buffer_pct / 100.0))
+    base_raw = float(amount_usd) * float(rate.rate_from_usd)
+    buffered_raw = float(amount_usd) * effective_rate
+
+    base_amount = _round_currency_amount(base_raw, rate.code, rate.decimals)
+    amount = _round_currency_amount(buffered_raw, rate.code, rate.decimals)
 
     return {
         "amount": amount,
+        "base_amount": base_amount,
         "amount_usd": round(float(amount_usd), 2),
         "currency": rate.code,
         "symbol": rate.symbol,
         "decimals": rate.decimals,
         "rate_from_usd": rate.rate_from_usd,
+        "effective_rate_from_usd": round(effective_rate, 6),
+        "fx_buffer_percent": round(buffer_pct, 2),
     }
 
 

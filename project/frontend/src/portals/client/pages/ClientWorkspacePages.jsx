@@ -2,11 +2,14 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   Archive,
+  BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   Clock3,
   Copy,
   CreditCard,
+  Download,
   FileText,
   KeyRound,
   LoaderCircle,
@@ -14,8 +17,10 @@ import {
   Plus,
   RefreshCw,
   RotateCw,
+  Send,
   Shield,
   Users,
+  X,
 } from 'lucide-react';
 import QuickTest from '../../../pages/QuickTest';
 import BiReport from '../../../components/BiReport';
@@ -104,6 +109,7 @@ export function OrgApps() {
   const confirm = useConfirm();
   const [apps, setApps] = useState([]);
   const [maxApps, setMaxApps] = useState(0);
+  const [scopedAccess, setScopedAccess] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -111,6 +117,8 @@ export function OrgApps() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [revealedKey, setRevealedKey] = useState('');
+  const [guideDoc, setGuideDoc] = useState(null);
+  const [copiedGuide, setCopiedGuide] = useState(false);
 
   const canCreate = Boolean(member?.permissions?.create_apps);
   const canRotate = Boolean(member?.permissions?.regenerate_api_keys);
@@ -122,6 +130,7 @@ export function OrgApps() {
       const data = await clientApi.getApps();
       setApps(data.apps || []);
       setMaxApps(data.max_apps ?? 0);
+      setScopedAccess(Boolean(data.scoped));
     } catch (err) {
       setError(err.message || defaultError);
     } finally {
@@ -140,6 +149,7 @@ export function OrgApps() {
     try {
       const result = await clientApi.createApp({ name, description });
       setRevealedKey(result.api_key || '');
+      if (result.integration_guide) setGuideDoc(result.integration_guide);
       setNotice(isFr ? 'Application créée. Copiez la clé maintenant : elle ne sera plus affichée.' : 'App created. Copy this key now; it will not be shown again.');
       setName('');
       setDescription('');
@@ -167,12 +177,40 @@ export function OrgApps() {
     try {
       const result = await clientApi.rotateAppKey(app.id);
       setRevealedKey(result.api_key || '');
+      if (result.integration_guide) setGuideDoc(result.integration_guide);
       setNotice(isFr ? 'Nouvelle clé créée. Copiez-la maintenant.' : 'New key created. Copy it now.');
     } catch (err) {
       setError(err.message || defaultError);
     } finally {
       setBusy(false);
     }
+  };
+
+  const openGuide = async (app) => {
+    setBusy(true);
+    setError('');
+    try {
+      const doc = await clientApi.getAppIntegrationGuide(app.id, isFr ? 'fr' : 'en');
+      setGuideDoc(doc);
+    } catch (err) {
+      setError(err.message || defaultError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const downloadGuide = (doc) => {
+    if (!doc?.markdown) return;
+    const blob = new Blob([doc.markdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const slug = doc.apps?.[0]?.slug || 'integration';
+    a.download = `guide-${slug}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   };
 
   const remove = async (app) => {
@@ -227,6 +265,14 @@ export function OrgApps() {
       <Notice error={error} />
       <Notice>{notice}</Notice>
 
+      {scopedAccess && (
+        <div className="mb-4 p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900 text-xs text-indigo-800 dark:text-indigo-200">
+          {isFr
+            ? 'Accès restreint : vous visualisez uniquement les applications assignées à votre compte.'
+            : 'Scoped access: you can only view and manage applications assigned to your account.'}
+        </div>
+      )}
+
       {revealedKey && (
         <div className={`${cardClass} mb-5 border-indigo-300 dark:border-indigo-800`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -241,6 +287,55 @@ export function OrgApps() {
               <Copy className="h-3.5 w-3.5" /> {isFr ? 'Copier' : 'Copy'}
             </button>
           </div>
+        </div>
+      )}
+
+      {guideDoc && (
+        <div className={`${cardClass} mb-5 border-indigo-200 dark:border-indigo-900 space-y-3`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <BookOpen className="h-4 w-4 text-indigo-600" />
+                <span>{guideDoc.title}</span>
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {isFr
+                  ? 'Document d’intégration prêt à copier ou partager à votre équipe technique.'
+                  : 'Ready-to-share integration guide for your technical team.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(guideDoc.markdown || '');
+                  setCopiedGuide(true);
+                  window.setTimeout(() => setCopiedGuide(false), 2000);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+              >
+                {copiedGuide ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copiedGuide ? (isFr ? 'Copié' : 'Copied') : (isFr ? 'Copier Markdown' : 'Copy Markdown')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadGuide(guideDoc)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+              >
+                <Download className="h-3.5 w-3.5" /> .md
+              </button>
+              <button
+                type="button"
+                onClick={() => setGuideDoc(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+          <pre className="p-4 rounded-xl bg-slate-950 text-slate-200 text-[11px] font-mono overflow-x-auto max-h-80 leading-relaxed whitespace-pre-wrap">
+            {guideDoc.markdown}
+          </pre>
         </div>
       )}
 
@@ -276,6 +371,16 @@ export function OrgApps() {
                 <p className="text-[11px] text-slate-400 mt-1">{app.datasets_count} datasets · {app.runs_count} {isFr ? 'analyses' : 'runs'} · {app.has_key ? (isFr ? 'Clé active' : 'Key active') : (isFr ? 'Sans clé' : 'No key')}</p>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => openGuide(app)}
+                  title={isFr ? 'Guide d’intégration' : 'Integration guide'}
+                  className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-[11px] font-semibold disabled:opacity-50"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span>{isFr ? 'Guide' : 'Guide'}</span>
+                </button>
                 {canRotate && app.status !== 'archived' && (
                   <button disabled={busy} onClick={() => rotate(app)} title={isFr ? 'Régénérer la clé' : 'Rotate key'} className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-50">
                     <RotateCw className="h-4 w-4" />
@@ -430,15 +535,22 @@ export function OrgTeam() {
   const { isFr, load, error: defaultError } = usePortalCopy();
   const { member } = useClientAuth();
   const confirm = useConfirm();
-  const [team, setTeam] = useState({ members: [], invitations: [], max_members: 0 });
+  const [team, setTeam] = useState({ members: [], invitations: [], apps: [], max_members: 0 });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('developer');
+  const [allAppsAccess, setAllAppsAccess] = useState(true);
+  const [selectedAppIds, setSelectedAppIds] = useState([]);
+  const [sendGuideOnInvite, setSendGuideOnInvite] = useState(true);
+  const [scopeMember, setScopeMember] = useState(null);
+  const [scopeAll, setScopeAll] = useState(true);
+  const [scopeAppIds, setScopeAppIds] = useState([]);
   const canInvite = Boolean(member?.permissions?.invite_members);
   const canEdit = Boolean(member?.permissions?.edit_member_roles);
+  const orgApps = team.apps || [];
 
   const loadTeam = useCallback(async () => {
     setLoading(true);
@@ -449,16 +561,123 @@ export function OrgTeam() {
   }, [defaultError]);
   useEffect(() => { loadTeam(); }, [loadTeam]);
 
+  const handleRoleChange = (nextRole) => {
+    setRole(nextRole);
+    setSendGuideOnInvite(nextRole === 'developer');
+  };
+
+  const toggleInviteApp = (appId) => {
+    setSelectedAppIds((prev) =>
+      prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId]
+    );
+  };
+
   const invite = async (e) => {
     e.preventDefault();
+    if (!allAppsAccess && selectedAppIds.length === 0) {
+      setError(
+        isFr
+          ? 'Sélectionnez au moins une application ou activez « Toutes les applications ».'
+          : 'Select at least one application or enable “All applications”.'
+      );
+      return;
+    }
     setBusy(true); setError(''); setNotice('');
     try {
-      await clientApi.inviteMember({ email, role, language: isFr ? 'fr' : 'en' });
+      const res = await clientApi.inviteMember({
+        email,
+        role,
+        language: isFr ? 'fr' : 'en',
+        all_apps_access: allAppsAccess,
+        app_ids: allAppsAccess ? [] : selectedAppIds,
+        send_integration_guide: sendGuideOnInvite,
+      });
       setEmail('');
-      setNotice(isFr ? 'Invitation envoyée par e-mail.' : 'Invitation sent by email.');
+      setNotice(
+        res.guide_sent
+          ? (isFr
+              ? 'Invitation et guide d’intégration envoyés par e-mail.'
+              : 'Invitation and integration guide sent by email.')
+          : (isFr ? 'Invitation envoyée par e-mail.' : 'Invitation sent by email.')
+      );
       await loadTeam();
     } catch (err) { setError(err.message || defaultError); }
     finally { setBusy(false); }
+  };
+
+  const openScopeEditor = (target) => {
+    setScopeMember(target);
+    setScopeAll(Boolean(target.all_apps_access));
+    setScopeAppIds(target.app_ids || []);
+  };
+
+  const saveMemberScope = async () => {
+    if (!scopeMember) return;
+    if (!scopeAll && scopeAppIds.length === 0) {
+      setError(
+        isFr
+          ? 'Sélectionnez au moins une application ou autorisez toutes les applications.'
+          : 'Select at least one application or grant all applications access.'
+      );
+      return;
+    }
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await clientApi.updateMember(scopeMember.id, {
+        all_apps_access: scopeAll,
+        app_ids: scopeAll ? [] : scopeAppIds,
+      });
+      setScopeMember(null);
+      setNotice(isFr ? 'Accès aux applications mis à jour.' : 'Application access updated.');
+      await loadTeam();
+    } catch (err) {
+      setError(err.message || defaultError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendGuideToMember = async (target) => {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await clientApi.sendMemberIntegrationGuide(target.id, isFr ? 'fr' : 'en');
+      setNotice(
+        isFr
+          ? `Guide d’intégration envoyé à ${target.email}.`
+          : `Integration guide sent to ${target.email}.`
+      );
+    } catch (err) {
+      setError(err.message || defaultError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendGuideToInvitation = async (inv) => {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await clientApi.sendInvitationIntegrationGuide(inv.id, isFr ? 'fr' : 'en');
+      setNotice(
+        isFr
+          ? `Guide d’intégration envoyé à ${inv.email}.`
+          : `Integration guide sent to ${inv.email}.`
+      );
+    } catch (err) {
+      setError(err.message || defaultError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const appNamesSummary = (item) => {
+    if (item.role === 'owner' || item.all_apps_access) {
+      return isFr ? 'Toutes les apps' : 'All apps';
+    }
+    const ids = item.app_ids || [];
+    if (ids.length === 0) return isFr ? 'Aucune app' : 'No app';
+    return ids
+      .map((id) => orgApps.find((a) => a.id === id)?.name || id.slice(0, 8))
+      .join(', ');
   };
 
   const updateMember = async (target, changes) => {
@@ -514,25 +733,191 @@ export function OrgTeam() {
       <PageHeading icon={Users} title={isFr ? 'Équipe & membres' : 'Team & members'} description={isFr ? 'Invitez vos collaborateurs et attribuez leurs rôles organisationnels.' : 'Invite collaborators and manage their organization roles.'} />
       <Notice error={error}>{notice}</Notice>
       {canInvite && (
-        <form onSubmit={invite} className={`${cardClass} mb-5 flex flex-wrap items-end gap-3`}>
-          <label className="flex-1 min-w-[220px] text-[11px] font-semibold text-slate-500">{isFr ? 'E-mail du membre' : 'Member email'}<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className={`${inputClass} mt-1`} /></label>
-          <label className="min-w-[150px] text-[11px] font-semibold text-slate-500">{isFr ? 'Rôle' : 'Role'}<select value={role} onChange={(e) => setRole(e.target.value)} className={`${inputClass} mt-1`}><option value="admin">Admin</option><option value="developer">Developer</option><option value="viewer">Viewer</option></select></label>
-          <button disabled={busy} className="px-4 py-2.5 rounded-xl bg-indigo-600 disabled:opacity-50 text-white text-xs font-bold">{isFr ? 'Envoyer une invitation' : 'Send invitation'}</button>
+        <form onSubmit={invite} className={`${cardClass} mb-5 space-y-4`}>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex-1 min-w-[220px] text-[11px] font-semibold text-slate-500">
+              {isFr ? 'E-mail du membre' : 'Member email'}
+              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className={`${inputClass} mt-1`} />
+            </label>
+            <label className="min-w-[150px] text-[11px] font-semibold text-slate-500">
+              {isFr ? 'Rôle' : 'Role'}
+              <select value={role} onChange={(e) => handleRoleChange(e.target.value)} className={`${inputClass} mt-1`}>
+                <option value="admin">Admin</option>
+                <option value="developer">Developer</option>
+                <option value="viewer">Viewer</option>
+              </select>
+            </label>
+            <button disabled={busy} className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold">
+              {isFr ? 'Envoyer une invitation' : 'Send invitation'}
+            </button>
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allAppsAccess}
+                    onChange={(e) => setAllAppsAccess(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>{isFr ? 'Accès à toutes les applications' : 'Access to all applications'}</span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 font-semibold text-indigo-600 dark:text-indigo-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sendGuideOnInvite}
+                    onChange={(e) => setSendGuideOnInvite(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>
+                    {isFr
+                      ? 'Transférer le guide d’intégration dans le mail (adapté au rôle)'
+                      : 'Include role-based integration guide in email'}
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            {!allAppsAccess && (
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-2">
+                  {isFr ? 'Applications autorisées pour ce membre :' : 'Applications assigned to this member:'}
+                </p>
+                {orgApps.length === 0 ? (
+                  <p className="text-[11px] text-slate-400">
+                    {isFr ? 'Aucune application active pour le moment.' : 'No active applications yet.'}
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {orgApps.map((app) => {
+                      const active = selectedAppIds.includes(app.id);
+                      return (
+                        <label
+                          key={app.id}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-400 text-indigo-700 dark:text-indigo-300 font-bold'
+                              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={active}
+                            onChange={() => toggleInviteApp(app.id)}
+                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                          <span>{app.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </form>
+      )}
+      {scopeMember && (
+        <div className={`${cardClass} mb-5 border-indigo-300 dark:border-indigo-800 space-y-3 text-xs`}>
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-slate-900 dark:text-white">
+              {isFr ? `Applications autorisées — ${scopeMember.full_name}` : `Application access — ${scopeMember.full_name}`}
+            </h3>
+            <button type="button" onClick={() => setScopeMember(null)} className="p-1 text-slate-400 hover:text-slate-600">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={scopeAll}
+              onChange={(e) => setScopeAll(e.target.checked)}
+              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span>{isFr ? 'Accès à toutes les applications' : 'Access to all applications'}</span>
+          </label>
+          {!scopeAll && (
+            <div className="flex flex-wrap gap-2">
+              {orgApps.map((app) => {
+                const active = scopeAppIds.includes(app.id);
+                return (
+                  <label
+                    key={app.id}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] cursor-pointer ${
+                      active
+                        ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-400 text-indigo-700 dark:text-indigo-300 font-bold'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={active}
+                      onChange={() =>
+                        setScopeAppIds((prev) =>
+                          prev.includes(app.id) ? prev.filter((id) => id !== app.id) : [...prev, app.id]
+                        )
+                      }
+                    />
+                    <span>{app.name}</span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setScopeMember(null)} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
+              {isFr ? 'Annuler' : 'Cancel'}
+            </button>
+            <button type="button" disabled={busy} onClick={saveMemberScope} className="px-4 py-1.5 rounded-lg bg-indigo-600 text-white font-bold">
+              {isFr ? 'Enregistrer' : 'Save'}
+            </button>
+          </div>
+        </div>
       )}
       {loading ? <Loading label={load} /> : (
         <div className="space-y-5">
           <div className={`${cardClass} overflow-x-auto`}>
             <div className="flex items-center justify-between gap-3 mb-4"><h2 className="font-bold text-sm text-slate-900 dark:text-white">{isFr ? 'Membres actifs' : 'Active members'}</h2><span className="text-[11px] text-slate-500">{team.active_count} / {team.max_members < 0 ? '∞' : team.max_members}</span></div>
-            <table className="w-full min-w-[600px] text-left text-xs">
-              <thead className="text-[10px] uppercase text-slate-400 border-b border-slate-100 dark:border-slate-800"><tr><th className="pb-3">{isFr ? 'Membre' : 'Member'}</th><th className="pb-3">E-mail</th><th className="pb-3">{isFr ? 'Rôle' : 'Role'}</th><th className="pb-3">{isFr ? 'État' : 'Status'}</th><th /></tr></thead>
+            <table className="w-full min-w-[700px] text-left text-xs">
+              <thead className="text-[10px] uppercase text-slate-400 border-b border-slate-100 dark:border-slate-800"><tr><th className="pb-3">{isFr ? 'Membre' : 'Member'}</th><th className="pb-3">E-mail</th><th className="pb-3">{isFr ? 'Rôle' : 'Role'}</th><th className="pb-3">{isFr ? 'Applications' : 'Apps'}</th><th className="pb-3">{isFr ? 'État' : 'Status'}</th><th /></tr></thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {team.members.map((person) => (
                   <tr key={person.id}>
                     <td className="py-3 font-semibold">{person.full_name}</td><td className="py-3 text-slate-500">{person.email}</td>
                     <td className="py-3">{canEdit && person.role !== 'owner' ? <select disabled={busy} value={person.role} onChange={(e) => updateMember(person, { role: e.target.value })} className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"><option value="admin">Admin</option><option value="developer">Developer</option><option value="viewer">Viewer</option></select> : person.role}</td>
+                    <td className="py-3">
+                      <span className="text-[11px] text-slate-600 dark:text-slate-300">{appNamesSummary(person)}</span>
+                      {canEdit && person.role !== 'owner' && (
+                        <button type="button" onClick={() => openScopeEditor(person)} className="ml-2 text-[11px] font-semibold text-indigo-600 hover:underline">
+                          {isFr ? 'Gérer' : 'Edit'}
+                        </button>
+                      )}
+                    </td>
                     <td className="py-3">{person.is_active ? (isFr ? 'Actif' : 'Active') : (isFr ? 'Désactivé' : 'Disabled')}</td>
-                    <td className="py-3 text-right">{canEdit && person.role !== 'owner' && <div className="inline-flex gap-2"><button disabled={busy} onClick={() => updateMember(person, { is_active: !person.is_active })} className="text-indigo-600">{person.is_active ? (isFr ? 'Désactiver' : 'Disable') : (isFr ? 'Activer' : 'Enable')}</button><button disabled={busy} onClick={() => removeMember(person)} className="text-red-600">{isFr ? 'Retirer' : 'Remove'}</button></div>}</td>
+                    <td className="py-3 text-right">
+                      <div className="inline-flex items-center gap-2">
+                        {canInvite && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => sendGuideToMember(person)}
+                            title={isFr ? 'Envoyer le guide d’intégration par e-mail' : 'Send integration guide by email'}
+                            className="inline-flex items-center gap-1 text-indigo-600 hover:underline disabled:opacity-50"
+                          >
+                            <Send className="h-3 w-3" /> {isFr ? 'Guide' : 'Guide'}
+                          </button>
+                        )}
+                        {canEdit && person.role !== 'owner' && (
+                          <>
+                            <button disabled={busy} onClick={() => updateMember(person, { is_active: !person.is_active })} className="text-indigo-600">{person.is_active ? (isFr ? 'Désactiver' : 'Disable') : (isFr ? 'Activer' : 'Enable')}</button>
+                            <button disabled={busy} onClick={() => removeMember(person)} className="text-red-600">{isFr ? 'Retirer' : 'Remove'}</button>
+                          </>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -541,9 +926,9 @@ export function OrgTeam() {
           {team.invitations?.length > 0 && (
             <div className={`${cardClass} overflow-x-auto`}>
               <h2 className="font-bold text-sm text-slate-900 dark:text-white mb-4">{isFr ? 'Invitations en attente' : 'Pending invitations'}</h2>
-              <table className="w-full min-w-[440px] text-left text-xs">
-                <thead className="text-[10px] uppercase text-slate-400 border-b border-slate-100 dark:border-slate-800"><tr><th className="pb-3">E-mail</th><th className="pb-3">{isFr ? 'Rôle' : 'Role'}</th><th className="pb-3">{isFr ? 'Expire le' : 'Expires'}</th><th /></tr></thead>
-                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">{team.invitations.map((inv) => <tr key={inv.id}><td className="py-3">{inv.email}</td><td className="py-3">{inv.role}</td><td className="py-3 text-slate-500">{inv.expires_at ? new Date(inv.expires_at).toLocaleDateString(isFr ? 'fr-FR' : 'en-US') : '—'}</td><td className="py-3 text-right">{canInvite && <button onClick={() => cancelInvite(inv)} className="text-red-600">{isFr ? 'Annuler' : 'Cancel'}</button>}</td></tr>)}</tbody>
+              <table className="w-full min-w-[540px] text-left text-xs">
+                <thead className="text-[10px] uppercase text-slate-400 border-b border-slate-100 dark:border-slate-800"><tr><th className="pb-3">E-mail</th><th className="pb-3">{isFr ? 'Rôle' : 'Role'}</th><th className="pb-3">{isFr ? 'Applications' : 'Apps'}</th><th className="pb-3">{isFr ? 'Expire le' : 'Expires'}</th><th /></tr></thead>
+                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">{team.invitations.map((inv) => <tr key={inv.id}><td className="py-3">{inv.email}</td><td className="py-3">{inv.role}</td><td className="py-3 text-slate-600 dark:text-slate-300">{appNamesSummary(inv)}</td><td className="py-3 text-slate-500">{inv.expires_at ? new Date(inv.expires_at).toLocaleDateString(isFr ? 'fr-FR' : 'en-US') : '—'}</td><td className="py-3 text-right">{canInvite && <div className="inline-flex items-center gap-3"><button type="button" disabled={busy} onClick={() => sendGuideToInvitation(inv)} className="inline-flex items-center gap-1 text-indigo-600 hover:underline"><Send className="h-3 w-3" /> {isFr ? 'Guide' : 'Guide'}</button><button onClick={() => cancelInvite(inv)} className="text-red-600">{isFr ? 'Annuler' : 'Cancel'}</button></div>}</td></tr>)}</tbody>
               </table>
             </div>
           )}

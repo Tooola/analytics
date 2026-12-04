@@ -42,6 +42,7 @@ from app.services.currency_country import (
     validate_and_format_phone,
     validate_country_code,
 )
+from app.services.app_access import get_member_accessible_app_ids, parse_app_ids_json, set_member_app_access
 from app.services.email_service import send_email, send_otp_email
 from app.services.email_templates import render_email
 from app.services.client_sessions import issue_client_session
@@ -259,6 +260,7 @@ def serialize_client_session(db: Session, member: OrgMember, org: Organization) 
         k: has_org_permission(db, org.id, role_val, k)
         for k in DEFAULT_ROLE_PERMISSIONS["owner"].keys()
     }
+    allowed_set = get_member_accessible_app_ids(db, member, org)
     return {
         "member": {
             "id": member.id,
@@ -268,6 +270,8 @@ def serialize_client_session(db: Session, member: OrgMember, org: Organization) 
             "email": member.email,
             "role": role_val,
             "permissions": perms,
+            "all_apps_access": allowed_set is None,
+            "allowed_app_ids": sorted(allowed_set) if allowed_set is not None else None,
             "email_verified": member.email_verified,
             "account_deletion_requested_at": member.account_deletion_requested_at.isoformat() if member.account_deletion_requested_at else None,
             "account_purge_after": member.account_purge_after.isoformat() if member.account_purge_after else None,
@@ -754,11 +758,21 @@ def accept_invitation(
         email_verified_at=now,
         is_active=True,
         last_login_at=now,
+        all_apps_access=bool(getattr(invitation, "all_apps_access", True)),
     )
     # Migrate invitations created before tokens were hashed at rest.
     invitation.token = hashed_token
     invitation.accepted_at = now
     db.add(member)
+    db.flush()
+    if not member.all_apps_access:
+        set_member_app_access(
+            db,
+            member,
+            org,
+            all_apps_access=False,
+            app_ids=parse_app_ids_json(getattr(invitation, "allowed_app_ids_json", None)),
+        )
     try:
         db.commit()
     except IntegrityError as exc:
@@ -945,30 +959,35 @@ def get_client_overview(
             detail="Permission 'view_dashboard' requise pour consulter le tableau de bord.",
         )
     limits = get_effective_limits(db, org)
+    allowed_ids = get_member_accessible_app_ids(db, member, org)
 
-    apps_count = (
-        db.query(func.count(Application.id))
-        .filter(Application.organization_id == org.id)
-        .scalar()
-        or 0
-    )
-    datasets_count = (
+    apps_q = db.query(func.count(Application.id)).filter(Application.organization_id == org.id)
+    if allowed_ids is not None:
+        apps_q = apps_q.filter(Application.id.in_(allowed_ids)) if allowed_ids else apps_q.filter(False)
+    apps_count = apps_q.scalar() or 0
+
+    ds_q = (
         db.query(func.count(Dataset.id))
         .join(Application, Dataset.application_id == Application.id)
         .filter(Application.organization_id == org.id)
-        .scalar()
-        or 0
     )
+    if allowed_ids is not None:
+        ds_q = ds_q.filter(Application.id.in_(allowed_ids)) if allowed_ids else ds_q.filter(False)
+    datasets_count = ds_q.scalar() or 0
+
     runs_q = db.query(AnalysisRun).filter(AnalysisRun.organization_id == org.id)
+    if allowed_ids is not None:
+        runs_q = runs_q.filter(AnalysisRun.application_id.in_(allowed_ids)) if allowed_ids else runs_q.filter(False)
     runs_count = runs_q.count()
 
-    insights_count = (
+    ins_q = (
         db.query(func.count(Insight.id))
         .join(AnalysisRun, Insight.analysis_run_id == AnalysisRun.id)
         .filter(AnalysisRun.organization_id == org.id)
-        .scalar()
-        or 0
     )
+    if allowed_ids is not None:
+        ins_q = ins_q.filter(AnalysisRun.application_id.in_(allowed_ids)) if allowed_ids else ins_q.filter(False)
+    insights_count = ins_q.scalar() or 0
     members_count = (
         db.query(func.count(OrgMember.id))
         .filter(OrgMember.org_id == org.id, OrgMember.is_active == True)  # noqa: E712
@@ -978,15 +997,13 @@ def get_client_overview(
 
     now = datetime.now(timezone.utc)
     cutoff_30 = now - timedelta(days=29)
-    runs_30 = (
-        db.query(AnalysisRun)
-        .filter(
-            AnalysisRun.organization_id == org.id,
-            AnalysisRun.created_at >= cutoff_30,
-        )
-        .order_by(AnalysisRun.created_at.asc())
-        .all()
+    runs_30_q = db.query(AnalysisRun).filter(
+        AnalysisRun.organization_id == org.id,
+        AnalysisRun.created_at >= cutoff_30,
     )
+    if allowed_ids is not None:
+        runs_30_q = runs_30_q.filter(AnalysisRun.application_id.in_(allowed_ids)) if allowed_ids else runs_30_q.filter(False)
+    runs_30 = runs_30_q.order_by(AnalysisRun.created_at.asc()).all()
 
     day_buckets: dict[str, dict[str, int]] = {}
     for offset in range(29, -1, -1):
@@ -1017,13 +1034,10 @@ def get_client_overview(
         for date_str, counts in day_buckets.items()
     ]
 
-    recent = (
-        db.query(AnalysisRun)
-        .filter(AnalysisRun.organization_id == org.id)
-        .order_by(AnalysisRun.created_at.desc())
-        .limit(5)
-        .all()
-    )
+    recent_q = db.query(AnalysisRun).filter(AnalysisRun.organization_id == org.id)
+    if allowed_ids is not None:
+        recent_q = recent_q.filter(AnalysisRun.application_id.in_(allowed_ids)) if allowed_ids else recent_q.filter(False)
+    recent = recent_q.order_by(AnalysisRun.created_at.desc()).limit(5).all()
     recent_runs = [
         {
             "id": r.id,

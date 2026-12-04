@@ -36,6 +36,7 @@ from app.models.saas_tenant import (
     OrgAddon,
     OrgInvitation,
     OrgMember,
+    OrgMemberAppAccess,
     OrgMemberRole,
     OrgRolePermission,
     OrgSession,
@@ -56,6 +57,18 @@ from app.services.notifications_service import notify_payment_transition
 from app.services.platform_config import get_bool, get_int
 from app.services.client_sessions import session_to_dict
 from app.services.audit_service import record_org_audit
+from app.services.app_access import (
+    get_member_accessible_app_ids,
+    grant_member_app_access,
+    member_can_access_app,
+    parse_app_ids_json,
+    set_member_app_access,
+    validate_org_app_ids,
+)
+from app.services.integration_guide_service import (
+    build_application_integration_guide,
+    resolve_api_base_url,
+)
 from app.services.quota_service import (
     DEFAULT_ROLE_PERMISSIONS,
     get_effective_limits,
@@ -110,12 +123,11 @@ def list_org_apps(
     member, org = deps
     _require_perm(db, member, org, "view_api_keys")
     limits = get_effective_limits(db, org)
-    apps = (
-        db.query(Application)
-        .filter(Application.organization_id == org.id)
-        .order_by(Application.created_at.desc())
-        .all()
-    )
+    allowed_ids = get_member_accessible_app_ids(db, member, org)
+    apps_q = db.query(Application).filter(Application.organization_id == org.id)
+    if allowed_ids is not None:
+        apps_q = apps_q.filter(Application.id.in_(allowed_ids)) if allowed_ids else apps_q.filter(False)
+    apps = apps_q.order_by(Application.created_at.desc()).all()
     items = []
     for a in apps:
         ds_count = db.query(func.count(Dataset.id)).filter(Dataset.application_id == a.id).scalar() or 0
@@ -137,6 +149,7 @@ def list_org_apps(
         "apps": items,
         "count": len(items),
         "max_apps": limits["max_apps"],
+        "scoped": allowed_ids is not None,
     }
 
 
@@ -188,6 +201,7 @@ def create_org_app(
     )
     db.add(app)
     db.flush()
+    grant_member_app_access(db, member, org, app.id)
     record_org_audit(
         db, org=org, actor=member, request=request,
         action="app.created", resource_type="application", resource_id=app.id,
@@ -196,12 +210,23 @@ def create_org_app(
     )
     db.commit()
     db.refresh(app)
+    lang = "en" if request.headers.get("accept-language", "fr").lower().startswith("en") else "fr"
+    role_val = member.role.value if hasattr(member.role, "value") else str(member.role)
+    guide = build_application_integration_guide(
+        org,
+        [app],
+        api_base_url=resolve_api_base_url(request),
+        language=lang,
+        role=role_val,
+        raw_api_key=raw_key,
+    )
     return {
         "id": app.id,
         "name": app.name,
         "slug": app.slug,
         "description": app.description,
         "api_key": raw_key,  # Returned ONCE at creation
+        "integration_guide": guide,
         "created_at": app.created_at.isoformat() if app.created_at else None,
     }
 
@@ -222,6 +247,8 @@ def rotate_org_app_key(
     )
     if not app:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application introuvable.")
+    if not member_can_access_app(db, member, org, app.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Vous n'avez pas accès à cette application.")
     raw_key = generate_api_key()
     app.api_key_hash = hash_api_key(raw_key)
     record_org_audit(
@@ -230,7 +257,48 @@ def rotate_org_app_key(
         summary=f"Clé API régénérée pour « {app.name} ».",
     )
     db.commit()
-    return {"id": app.id, "slug": app.slug, "api_key": raw_key}
+    lang = "en" if request.headers.get("accept-language", "fr").lower().startswith("en") else "fr"
+    role_val = member.role.value if hasattr(member.role, "value") else str(member.role)
+    guide = build_application_integration_guide(
+        org,
+        [app],
+        api_base_url=resolve_api_base_url(request),
+        language=lang,
+        role=role_val,
+        raw_api_key=raw_key,
+    )
+    return {"id": app.id, "slug": app.slug, "api_key": raw_key, "integration_guide": guide}
+
+
+@router.get("/apps/{app_id}/integration-guide")
+def get_org_app_integration_guide(
+    app_id: str,
+    request: Request,
+    language: str | None = Query(default=None, max_length=5),
+    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    member, org = deps
+    _require_perm(db, member, org, "view_dashboard")
+    app = (
+        db.query(Application)
+        .filter(Application.id == app_id, Application.organization_id == org.id)
+        .first()
+    )
+    if not app:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application introuvable.")
+    if not member_can_access_app(db, member, org, app.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Vous n'avez pas accès à cette application.")
+    raw_lang = (language or request.headers.get("accept-language") or "fr").strip().lower()
+    lang = "en" if raw_lang.startswith("en") else "fr"
+    role_val = member.role.value if hasattr(member.role, "value") else str(member.role)
+    return build_application_integration_guide(
+        org,
+        [app],
+        api_base_url=resolve_api_base_url(request),
+        language=lang,
+        role=role_val,
+    )
 
 
 @router.delete("/apps/{app_id}")
@@ -249,6 +317,8 @@ def delete_org_app(
     )
     if not app:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application introuvable.")
+    if not member_can_access_app(db, member, org, app.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Vous n'avez pas accès à cette application.")
     if app.status == ApplicationStatus.archived:
         return {"deleted": False, "archived": True}
     app.status = ApplicationStatus.archived
@@ -277,6 +347,8 @@ def restore_org_app(
     )
     if not app:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application introuvable.")
+    if not member_can_access_app(db, member, org, app.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Vous n'avez pas accès à cette application.")
     if app.status != ApplicationStatus.archived:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cette application n’est pas archivée.")
     app.status = ApplicationStatus.active
@@ -302,8 +374,11 @@ def list_org_history(
     member, org = deps
     _require_perm(db, member, org, "view_history")
     limits = get_effective_limits(db, org)
+    allowed_ids = get_member_accessible_app_ids(db, member, org)
 
     q = db.query(AnalysisRun).filter(AnalysisRun.organization_id == org.id)
+    if allowed_ids is not None:
+        q = q.filter(AnalysisRun.application_id.in_(allowed_ids)) if allowed_ids else q.filter(False)
     if limits["history_days"] > 0:
         cutoff = datetime.now(timezone.utc) - timedelta(days=limits["history_days"])
         q = q.filter(AnalysisRun.created_at >= cutoff)
@@ -344,6 +419,8 @@ def get_org_history_detail(
     )
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analyse introuvable.")
+    if not member_can_access_app(db, member, org, run.application_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Vous n'avez pas accès à cette application.")
     return {
         "id": run.id,
         "dataset_name": run.dataset.name if run.dataset else "quick-test",
@@ -418,11 +495,72 @@ class InviteMemberRequest(BaseModel):
     email: EmailStr
     role: str = Field(default="developer", pattern="^(admin|developer|viewer)$")
     language: str = Field(default="fr", max_length=5)
+    all_apps_access: bool = True
+    app_ids: list[str] = Field(default_factory=list)
+    send_integration_guide: bool = False
 
 
 class UpdateMemberRequest(BaseModel):
     role: str | None = Field(default=None, pattern="^(admin|developer|viewer)$")
     is_active: bool | None = None
+    all_apps_access: bool | None = None
+    app_ids: list[str] | None = None
+
+
+class SendIntegrationGuideRequest(BaseModel):
+    language: str = Field(default="fr", max_length=5)
+
+
+def _send_member_integration_guide_email(
+    db: Session,
+    *,
+    org: Organization,
+    request: Request,
+    to_email: str,
+    recipient_name: str,
+    role: str,
+    all_apps_access: bool,
+    app_ids: list[str],
+    language: str,
+) -> dict[str, Any]:
+    lang = "en" if (language or "fr").strip().lower().startswith("en") else "fr"
+    apps_q = db.query(Application).filter(
+        Application.organization_id == org.id,
+        Application.status != ApplicationStatus.archived,
+    )
+    if not all_apps_access:
+        apps_q = apps_q.filter(Application.id.in_(app_ids)) if app_ids else apps_q.filter(False)
+    apps = apps_q.order_by(Application.created_at.asc()).all()
+    guide = build_application_integration_guide(
+        org,
+        apps,
+        api_base_url=resolve_api_base_url(request),
+        language=lang,
+        role=role,
+    )
+    rendered = render_email(
+        db,
+        "app_integration_guide",
+        lang,
+        {
+            "recipient_name": recipient_name or to_email,
+            "organization": org.name,
+            "role": role,
+            "apps_summary": guide["apps_summary"],
+            "api_base_url": guide["api_base_url"],
+            "guide_html": guide["guide_html"],
+            "guide_text": guide["guide_text"],
+        },
+    )
+    send_email(
+        db,
+        to_email=to_email,
+        subject=rendered["subject"],
+        text_body=rendered["text_body"],
+        html_body=rendered["html_body"] or None,
+        dev_note=f"INTEGRATION GUIDE ({org.name} / {role}) for {to_email}: {guide['apps_summary']}",
+    )
+    return guide
 
 
 @router.get("/team")
@@ -439,6 +577,24 @@ def get_org_team(
         .order_by(OrgMember.created_at.asc())
         .all()
     )
+    access_rows = (
+        db.query(OrgMemberAppAccess)
+        .filter(OrgMemberAppAccess.org_id == org.id)
+        .all()
+    )
+    access_by_member: dict[str, list[str]] = {}
+    for row in access_rows:
+        access_by_member.setdefault(row.member_id, []).append(row.application_id)
+
+    caller_allowed = get_member_accessible_app_ids(db, member, org)
+    org_apps_q = db.query(Application).filter(
+        Application.organization_id == org.id,
+        Application.status != ApplicationStatus.archived,
+    )
+    if caller_allowed is not None:
+        org_apps_q = org_apps_q.filter(Application.id.in_(caller_allowed)) if caller_allowed else org_apps_q.filter(False)
+    org_apps = org_apps_q.order_by(Application.name.asc()).all()
+
     now = datetime.now(timezone.utc)
     invitations = (
         db.query(OrgInvitation)
@@ -459,6 +615,16 @@ def get_org_team(
                 "role": m.role.value if hasattr(m.role, "value") else str(m.role),
                 "email_verified": m.email_verified,
                 "is_active": m.is_active,
+                "all_apps_access": (
+                    True
+                    if (m.role == OrgMemberRole.owner or getattr(m, "all_apps_access", True))
+                    else False
+                ),
+                "app_ids": (
+                    []
+                    if (m.role == OrgMemberRole.owner or getattr(m, "all_apps_access", True))
+                    else access_by_member.get(m.id, [])
+                ),
                 "last_login_at": m.last_login_at.isoformat() if m.last_login_at else None,
             }
             for m in members
@@ -468,9 +634,24 @@ def get_org_team(
                 "id": inv.id,
                 "email": inv.email,
                 "role": inv.role.value if hasattr(inv.role, "value") else str(inv.role),
+                "all_apps_access": bool(getattr(inv, "all_apps_access", True)),
+                "app_ids": (
+                    []
+                    if getattr(inv, "all_apps_access", True)
+                    else parse_app_ids_json(getattr(inv, "allowed_app_ids_json", None))
+                ),
                 "expires_at": inv.expires_at.isoformat() if inv.expires_at else None,
             }
             for inv in invitations
+        ],
+        "apps": [
+            {
+                "id": a.id,
+                "name": a.name,
+                "slug": a.slug,
+                "status": a.status.value if hasattr(a.status, "value") else str(a.status),
+            }
+            for a in org_apps
         ],
         "max_members": limits["max_members"],
         "active_count": sum(1 for m in members if m.is_active),
@@ -527,6 +708,22 @@ def invite_team_member(
     if existing_invitation:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Une invitation valide existe déjà pour cet e-mail.")
 
+    caller_allowed = get_member_accessible_app_ids(db, member, org)
+    scoped_all = bool(body.all_apps_access)
+    if caller_allowed is not None and scoped_all:
+        # Scoped inviters cannot grant broader access than they hold.
+        scoped_all = False
+        assigned_app_ids = sorted(caller_allowed)
+    elif not scoped_all:
+        assigned_app_ids = validate_org_app_ids(db, org, body.app_ids)
+        if caller_allowed is not None and not all(aid in caller_allowed for aid in assigned_app_ids):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Vous ne pouvez assigner que vos propres applications autorisées.",
+            )
+    else:
+        assigned_app_ids = []
+
     token = secrets.token_urlsafe(24)
     inv = OrgInvitation(
         org_id=org.id,
@@ -534,6 +731,8 @@ def invite_team_member(
         role=OrgMemberRole(body.role),
         token=hash_invitation_token(token),
         invited_by=member.id,
+        all_apps_access=scoped_all,
+        allowed_app_ids_json=json.dumps(assigned_app_ids) if not scoped_all else None,
         expires_at=datetime.now(timezone.utc) + timedelta(days=7),
     )
     db.add(inv)
@@ -542,7 +741,13 @@ def invite_team_member(
         db, org=org, actor=member, request=request,
         action="team.invitation_sent", resource_type="invitation", resource_id=inv.id,
         summary=f"Invitation envoyée à {email} avec le rôle {body.role}.",
-        details={"role": body.role, "email": email},
+        details={
+            "role": body.role,
+            "email": email,
+            "all_apps_access": scoped_all,
+            "app_ids": assigned_app_ids,
+            "send_integration_guide": bool(body.send_integration_guide),
+        },
     )
     db.commit()
     db.refresh(inv)
@@ -572,10 +777,27 @@ def invite_team_member(
         html_body=invitation["html_body"] or None,
         dev_note=f"INVITATION URL ({org.name} / {body.role}): {invite_url}",
     )
+    guide_sent = False
+    if body.send_integration_guide:
+        _send_member_integration_guide_email(
+            db,
+            org=org,
+            request=request,
+            to_email=email,
+            recipient_name=email,
+            role=body.role,
+            all_apps_access=scoped_all,
+            app_ids=assigned_app_ids,
+            language=language,
+        )
+        guide_sent = True
     return {
         "id": inv.id,
         "email": inv.email,
         "role": inv.role.value,
+        "all_apps_access": scoped_all,
+        "app_ids": assigned_app_ids,
+        "guide_sent": guide_sent,
         "expires_at": inv.expires_at.isoformat(),
     }
 
@@ -605,15 +827,137 @@ def update_team_member(
         target.role = OrgMemberRole(body.role)
     if body.is_active is not None:
         target.is_active = body.is_active
+
+    assigned_ids: list[str] | None = None
+    if body.all_apps_access is not None or body.app_ids is not None:
+        next_all = (
+            bool(body.all_apps_access)
+            if body.all_apps_access is not None
+            else (False if body.app_ids is not None else bool(getattr(target, "all_apps_access", True)))
+        )
+        caller_allowed = get_member_accessible_app_ids(db, member, org)
+        if caller_allowed is not None:
+            next_all = False
+            desired = body.app_ids if body.app_ids is not None else []
+            if not all(aid in caller_allowed for aid in desired):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Vous ne pouvez assigner que vos propres applications autorisées.",
+                )
+        assigned_ids = set_member_app_access(
+            db,
+            target,
+            org,
+            all_apps_access=next_all,
+            app_ids=body.app_ids if body.app_ids is not None else [],
+        )
+    else:
+        existing_allowed = get_member_accessible_app_ids(db, target, org)
+        assigned_ids = sorted(existing_allowed) if existing_allowed is not None else []
+
     record_org_audit(
         db, org=org, actor=member, request=request,
         action="team.member_updated", resource_type="member", resource_id=target.id,
-        summary=f"Rôle ou statut de {target.full_name} mis à jour.",
-        details={"role": target.role.value, "is_active": target.is_active},
+        summary=f"Rôle ou accès de {target.full_name} mis à jour.",
+        details={
+            "role": target.role.value,
+            "is_active": target.is_active,
+            "all_apps_access": bool(target.all_apps_access),
+            "app_ids": assigned_ids,
+        },
     )
     db.commit()
     db.refresh(target)
-    return {"id": target.id, "role": target.role.value, "is_active": target.is_active}
+    return {
+        "id": target.id,
+        "role": target.role.value,
+        "is_active": target.is_active,
+        "all_apps_access": bool(target.all_apps_access),
+        "app_ids": assigned_ids,
+    }
+
+
+@router.post("/team/{target_member_id}/send-integration-guide")
+def send_integration_guide_to_member(
+    target_member_id: str,
+    body: SendIntegrationGuideRequest,
+    request: Request,
+    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Email the integration guide for a member's assigned applications."""
+    member, org = deps
+    _require_perm(db, member, org, "invite_members")
+    target = (
+        db.query(OrgMember)
+        .filter(OrgMember.id == target_member_id, OrgMember.org_id == org.id)
+        .first()
+    )
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Membre introuvable.")
+    allowed_ids = get_member_accessible_app_ids(db, target, org)
+    role_val = target.role.value if hasattr(target.role, "value") else str(target.role)
+    guide = _send_member_integration_guide_email(
+        db,
+        org=org,
+        request=request,
+        to_email=target.email,
+        recipient_name=target.full_name,
+        role=role_val,
+        all_apps_access=allowed_ids is None,
+        app_ids=sorted(allowed_ids) if allowed_ids is not None else [],
+        language=body.language,
+    )
+    record_org_audit(
+        db, org=org, actor=member, request=request,
+        action="team.integration_guide_sent", resource_type="member", resource_id=target.id,
+        summary=f"Guide d'intégration envoyé à {target.email}.",
+        details={"apps_summary": guide["apps_summary"], "role": role_val},
+    )
+    db.commit()
+    return {"sent": True, "email": target.email, "apps_summary": guide["apps_summary"]}
+
+
+@router.post("/team/invitations/{inv_id}/send-integration-guide")
+def send_integration_guide_to_invitation(
+    inv_id: str,
+    body: SendIntegrationGuideRequest,
+    request: Request,
+    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Email the integration guide for a pending invitation's assigned applications."""
+    member, org = deps
+    _require_perm(db, member, org, "invite_members")
+    inv = (
+        db.query(OrgInvitation)
+        .filter(OrgInvitation.id == inv_id, OrgInvitation.org_id == org.id)
+        .first()
+    )
+    if not inv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation introuvable.")
+    role_val = inv.role.value if hasattr(inv.role, "value") else str(inv.role)
+    all_apps = bool(getattr(inv, "all_apps_access", True))
+    app_ids = [] if all_apps else parse_app_ids_json(getattr(inv, "allowed_app_ids_json", None))
+    guide = _send_member_integration_guide_email(
+        db,
+        org=org,
+        request=request,
+        to_email=inv.email,
+        recipient_name=inv.email,
+        role=role_val,
+        all_apps_access=all_apps,
+        app_ids=app_ids,
+        language=body.language,
+    )
+    record_org_audit(
+        db, org=org, actor=member, request=request,
+        action="team.integration_guide_sent", resource_type="invitation", resource_id=inv.id,
+        summary=f"Guide d'intégration envoyé à {inv.email}.",
+        details={"apps_summary": guide["apps_summary"], "role": role_val},
+    )
+    db.commit()
+    return {"sent": True, "email": inv.email, "apps_summary": guide["apps_summary"]}
 
 
 @router.delete("/team/{target_member_id}")
@@ -1132,6 +1476,13 @@ def change_org_plan(
         billing_cycle=cycle,
         plan_slug=plan.slug,
         payment_type="subscription",
+        metadata_json=json.dumps(
+            {
+                "rate_from_usd": converted.get("rate_from_usd"),
+                "effective_rate_from_usd": converted.get("effective_rate_from_usd"),
+                "fx_buffer_percent": converted.get("fx_buffer_percent"),
+            }
+        ),
         status="pending",
     )
     db.add(payment)
@@ -1350,6 +1701,9 @@ def purchase_org_addon(
         "quantity": item.unit_quantity * body.packs,
         "unit_price_usd": float(item.default_price_usd),
         "validity_days": 30,
+        "rate_from_usd": conv.get("rate_from_usd"),
+        "effective_rate_from_usd": conv.get("effective_rate_from_usd"),
+        "fx_buffer_percent": conv.get("fx_buffer_percent"),
     }
     payment = Payment(
         org_id=org.id,

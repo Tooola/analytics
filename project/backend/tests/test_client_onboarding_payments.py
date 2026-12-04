@@ -290,13 +290,14 @@ def test_pawapay_addon_is_granted_only_after_confirmed_payment(client, monkeypat
     assert purchase.json()["checkout_url"] == "https://pawapay.example/checkout"
     with _SessionLocal() as db:
         assert db.query(OrgAddon).filter(OrgAddon.org_id == org_id).count() == 0
+        expected_addon_amount = db.query(Payment).filter(Payment.provider_ref == "PAWAPAY-ADDON-123").one().amount
 
     monkeypatch.setattr(
         client_portal,
         "verify_pawapay_deposit",
         lambda *args, **kwargs: {
             "status": "succeeded",
-            "amount": 3000,
+            "amount": expected_addon_amount,
             "currency": "XOF",
         },
     )

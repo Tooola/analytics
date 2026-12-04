@@ -217,6 +217,49 @@ DEFAULT_TEMPLATES: dict[str, dict[str, Any]] = {
             ),
         },
     },
+    "app_integration_guide": {
+        "label_fr": "Guide d'intégration application",
+        "label_en": "Application integration guide",
+        "placeholders": (
+            "recipient_name",
+            "organization",
+            "role",
+            "apps_summary",
+            "api_base_url",
+            "guide_html",
+            "guide_text",
+        ),
+        "fr": {
+            "subject": "Guide d'intégration — {{ organization }} ({{ apps_summary }})",
+            "text_body": (
+                "Bonjour {{ recipient_name }},\n\n"
+                "Voici votre guide d'intégration pour {{ organization }} (rôle : {{ role }}).\n\n"
+                "{{ guide_text }}\n"
+            ),
+            "html_body": _html_wrap(
+                "Guide d'intégration — {{ organization }}",
+                "<p>Bonjour <strong>{{ recipient_name }}</strong>,</p>"
+                "<p>Votre accès à <strong>{{ organization }}</strong> (rôle « {{ role }} ») couvre : "
+                "<strong>{{ apps_summary }}</strong>.</p>"
+                "{{ guide_html }}",
+            ),
+        },
+        "en": {
+            "subject": "Integration guide — {{ organization }} ({{ apps_summary }})",
+            "text_body": (
+                "Hello {{ recipient_name }},\n\n"
+                "Here is your integration guide for {{ organization }} (role: {{ role }}).\n\n"
+                "{{ guide_text }}\n"
+            ),
+            "html_body": _html_wrap(
+                "Integration guide — {{ organization }}",
+                "<p>Hello <strong>{{ recipient_name }}</strong>,</p>"
+                "<p>Your access on <strong>{{ organization }}</strong> (role “{{ role }}”) covers: "
+                "<strong>{{ apps_summary }}</strong>.</p>"
+                "{{ guide_html }}",
+            ),
+        },
+    },
     "team_invitation": {
         "label_fr": "Invitation d'un membre",
         "label_en": "Team member invitation",

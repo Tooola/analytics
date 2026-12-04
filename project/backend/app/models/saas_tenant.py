@@ -139,9 +139,13 @@ class OrgMember(Base):
     # a hashed bearer token (7-day expiry) lets the owner pick a password once.
     setup_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     setup_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    all_apps_access: Mapped[bool] = mapped_column(default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     organization: Mapped["Organization"] = relationship(back_populates="members")
+    app_accesses: Mapped[list["OrgMemberAppAccess"]] = relationship(
+        back_populates="member", cascade="all, delete-orphan"
+    )
 
 
 class OrgSession(Base):
@@ -289,11 +293,30 @@ class OrgInvitation(Base):
     )
     token: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     invited_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    all_apps_access: Mapped[bool] = mapped_column(default=True, nullable=False)
+    allowed_app_ids_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     organization: Mapped["Organization"] = relationship(back_populates="invitations")
+
+
+class OrgMemberAppAccess(Base):
+    """Association scopant les applications accessibles par un membre non-owner."""
+
+    __tablename__ = "org_member_app_access"
+    __table_args__ = (
+        UniqueConstraint("member_id", "application_id", name="uq_member_app_access"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    member_id: Mapped[str] = mapped_column(ForeignKey("org_members.id", ondelete="CASCADE"), nullable=False, index=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    member: Mapped["OrgMember"] = relationship(back_populates="app_accesses")
 
 
 class OrgAddon(Base):
