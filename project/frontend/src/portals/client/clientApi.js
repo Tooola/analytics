@@ -14,7 +14,8 @@ export const clientApi = {
 
   register: (payload) => http.post('/api/v1/client/auth/register', payload),
   verifyOtp: (email, code) => http.post('/api/v1/client/auth/verify-otp', { email, code }),
-  resendOtp: (email, language = 'fr') => http.post('/api/v1/client/auth/resend-otp', { email, language }),
+  resendOtp: (email, language = 'fr', purpose = 'register_verify') =>
+    http.post('/api/v1/client/auth/resend-otp', { email, language, purpose }),
   login: (email, password, language = 'fr') =>
     http.post('/api/v1/client/auth/login', { email, password, language }),
   acceptInvitation: (payload) => http.post('/api/v1/client/auth/accept-invitation', payload),

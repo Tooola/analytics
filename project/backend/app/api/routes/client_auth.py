@@ -45,7 +45,7 @@ from app.services.currency_country import (
 from app.services.email_service import send_otp_email
 from app.services.client_sessions import issue_client_session
 from app.services.audit_service import record_org_audit
-from app.services.platform_config import get_int
+from app.services.platform_config import get_bool, get_int
 from app.services.quota_service import (
     DEFAULT_ROLE_PERMISSIONS,
     get_effective_limits,
@@ -102,6 +102,7 @@ class VerifyOtpRequest(BaseModel):
 class ResendOtpRequest(BaseModel):
     email: EmailStr
     language: str = Field(default="fr", max_length=5)
+    purpose: str = Field(default="register_verify", max_length=32)
 
 
 class LoginRequest(BaseModel):
@@ -169,6 +170,7 @@ def _create_and_send_otp(
     member: OrgMember,
     *,
     lang: str = "fr",
+    purpose: str = "register_verify",
 ) -> tuple[int, int]:
     now = datetime.now(timezone.utc)
     expire_min = get_int(db, "otp", "expire_minutes", 10)
@@ -184,7 +186,7 @@ def _create_and_send_otp(
         member_id=member.id,
         email=member.email,
         code_hash=_hash_otp(member.email, code),
-        purpose="register_verify",
+        purpose=purpose,
         expires_at=now + timedelta(minutes=expire_min),
     )
     db.add(otp)
@@ -454,9 +456,10 @@ def verify_otp(
             detail=f"Code invalide ({remaining} tentative(s) restante(s)).",
         )
 
+    purpose = otp.purpose or "register_verify"
     otp.consumed_at = now
     member.email_verified = True
-    member.email_verified_at = now
+    member.email_verified_at = member.email_verified_at or now
     member.last_login_at = now
 
     org = db.get(Organization, member.org_id)
@@ -471,30 +474,33 @@ def verify_otp(
     db.commit()
     db.refresh(member)
     db.refresh(org)
-    notify_master_admins(
-        db,
-        title_fr="Nouvelle organisation vérifiée",
-        title_en="New organization verified",
-        body_fr=f"{org.name} a vérifié son adresse e-mail et peut terminer son inscription.",
-        body_en=f"{org.name} verified its email address and can complete onboarding.",
-        category="organization",
-        action_url="tab:organizations",
-        background_tasks=background_tasks,
-    )
-    create_notification(
-        db,
-        target_type="client",
-        target_id=member.id,
-        org_id=org.id,
-        title_fr="Adresse e-mail vérifiée",
-        title_en="Email address verified",
-        body_fr="Votre espace est prêt. Choisissez un forfait pour terminer la configuration.",
-        body_en="Your workspace is ready. Choose a plan to finish setup.",
-        category="account",
-        action_url="/app/onboarding",
-        background_tasks=background_tasks,
-    )
-    db.commit()
+    # Login OTPs (purpose="login") are a second factor on an existing account:
+    # they must not trigger the "new organization verified" onboarding flow.
+    if purpose != "login":
+        notify_master_admins(
+            db,
+            title_fr="Nouvelle organisation vérifiée",
+            title_en="New organization verified",
+            body_fr=f"{org.name} a vérifié son adresse e-mail et peut terminer son inscription.",
+            body_en=f"{org.name} verified its email address and can complete onboarding.",
+            category="organization",
+            action_url="tab:organizations",
+            background_tasks=background_tasks,
+        )
+        create_notification(
+            db,
+            target_type="client",
+            target_id=member.id,
+            org_id=org.id,
+            title_fr="Adresse e-mail vérifiée",
+            title_en="Email address verified",
+            body_fr="Votre espace est prêt. Choisissez un forfait pour terminer la configuration.",
+            body_en="Your workspace is ready. Choose a plan to finish setup.",
+            category="account",
+            action_url="/app/onboarding",
+            background_tasks=background_tasks,
+        )
+        db.commit()
 
     token, ttl = issue_client_session(db, member, org, request)
     session_data = serialize_client_session(db, member, org)
@@ -513,7 +519,10 @@ def resend_otp(body: ResendOtpRequest, db: Session = Depends(get_db)) -> dict[st
     member = db.query(OrgMember).filter(OrgMember.email == email).first()
     if not member:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Compte introuvable.")
-    if member.email_verified:
+    purpose = body.purpose if body.purpose in {"register_verify", "login"} else "register_verify"
+    # A verified account may still need a login OTP (second factor), but a
+    # verification resend makes no sense once the address is confirmed.
+    if member.email_verified and purpose != "login":
         return {"success": True, "already_verified": True}
 
     cooldown_sec = get_int(db, "otp", "resend_cooldown_seconds", 60)
@@ -535,7 +544,7 @@ def resend_otp(body: ResendOtpRequest, db: Session = Depends(get_db)) -> dict[st
                 detail=f"Veuillez patienter {wait_s}s avant de renvoyer un code.",
             )
 
-    expires_in, cooldown = _create_and_send_otp(db, member, lang=body.language)
+    expires_in, cooldown = _create_and_send_otp(db, member, lang=body.language, purpose=purpose)
     return {
         "success": True,
         "email": member.email,
@@ -587,6 +596,19 @@ def login(
 
     if not member.email_verified:
         expires_in, cooldown = _create_and_send_otp(db, member, lang=body.language)
+        return {
+            "requires_otp": True,
+            "email": member.email,
+            "otp_expires_in": expires_in,
+            "resend_cooldown": cooldown,
+            "access_token": None,
+        }
+
+    # Second factor on every login when enabled (Master Settings → OTP).
+    if get_bool(db, "otp", "required_on_login", True):
+        expires_in, cooldown = _create_and_send_otp(
+            db, member, lang=body.language, purpose="login"
+        )
         return {
             "requires_otp": True,
             "email": member.email,

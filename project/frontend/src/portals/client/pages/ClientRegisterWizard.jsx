@@ -74,12 +74,17 @@ export default function ClientRegisterWizard({
   initialOtpEmail = '',
   defaultPlan = '',
   defaultCycle = 'monthly',
+  mode = 'register',
   onBackToLanding,
   onGoToLogin,
   onVerifiedNavigate,
 }) {
   const { language, toggleLanguage, t } = useLanguage();
   const { applyAuthData } = useClientAuth();
+
+  // 'login' = second-factor step reached from the sign-in form (no stepper,
+  // no "create account" copy, resend targets purpose="login").
+  const isLoginMode = mode === 'login';
 
   const allCountries = useMemo(() => Country.getAllCountries(), []);
   const initialCountryIso = useMemo(
@@ -404,7 +409,11 @@ export default function ClientRegisterWizard({
     setError('');
     setSubmitting(true);
     try {
-      const res = await clientApi.resendOtp(form.email.trim().toLowerCase(), language);
+      const res = await clientApi.resendOtp(
+        form.email.trim().toLowerCase(),
+        language,
+        isLoginMode ? 'login' : 'register_verify'
+      );
       setOtpExpiresIn(res.otp_expires_in || 600);
       setResendCooldown(res.resend_cooldown || 60);
     } catch (err) {
@@ -441,8 +450,11 @@ export default function ClientRegisterWizard({
         {/* Stepper 1 — 2 — 3 (Indigo Branding) */}
         <div className="mb-6 flex flex-col items-center gap-3">
           <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-            {t('register.create_account_header', 'Créer un compte')}
+            {isLoginMode
+              ? t('register.login_header', 'Connexion sécurisée')
+              : t('register.create_account_header', 'Créer un compte')}
           </p>
+          {!isLoginMode && (
           <div className="flex items-center gap-2">
             {[1, 2, 3].map((s, i) => {
               const done = step > s;
@@ -471,6 +483,7 @@ export default function ClientRegisterWizard({
               );
             })}
           </div>
+          )}
         </div>
 
         {/* Main Card (No visible intended_plan banner — silently memorized!) */}
@@ -934,10 +947,17 @@ export default function ClientRegisterWizard({
             <form onSubmit={handleVerifyOtp} className="space-y-6 text-center">
               <div className="pr-12 text-left">
                 <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
-                  {t('register.step3_title', 'Vérifiez votre email')}
+                  {isLoginMode
+                    ? t('register.login_step3_title', 'Connexion sécurisée')
+                    : t('register.step3_title', 'Vérifiez votre email')}
                 </h1>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  {t('register.step3_subtitle', 'Saisissez le code à 6 chiffres envoyé à votre adresse email')}
+                  {isLoginMode
+                    ? t(
+                        'register.login_step3_subtitle',
+                        'Saisissez le code à 6 chiffres envoyé pour confirmer votre connexion'
+                      )
+                    : t('register.step3_subtitle', 'Saisissez le code à 6 chiffres envoyé à votre adresse email')}
                 </p>
               </div>
 
@@ -990,7 +1010,8 @@ export default function ClientRegisterWizard({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-2">
+              <div className={isLoginMode ? 'pt-2' : 'grid grid-cols-2 gap-3 pt-2'}>
+                {!isLoginMode && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1001,6 +1022,7 @@ export default function ClientRegisterWizard({
                 >
                   {t('register.back', 'Retour')}
                 </button>
+                )}
                 <button
                   type="submit"
                   disabled={submitting || otpDigits.join('').length !== 6}
@@ -1009,7 +1031,11 @@ export default function ClientRegisterWizard({
                   {submitting ? (
                     <RefreshCw className="h-4 w-4 animate-spin" />
                   ) : (
-                    <span>{t('register.verify_btn', 'Vérifier')}</span>
+                    <span>
+                      {isLoginMode
+                        ? t('register.login_verify_btn', 'Se connecter')
+                        : t('register.verify_btn', 'Vérifier')}
+                    </span>
                   )}
                 </button>
               </div>
@@ -1017,12 +1043,21 @@ export default function ClientRegisterWizard({
           )}
 
           {/* Bottom Login Link */}
+          {!isLoginMode && (
           <p className="mt-6 text-center text-xs text-slate-500 dark:text-slate-400">
             {t('register.already_account', 'Vous avez déjà un compte ?')}{' '}
             <button onClick={onGoToLogin} className="text-indigo-600 dark:text-indigo-400 font-bold hover:underline">
               {t('register.login_here', 'Se connecter ici')}
             </button>
           </p>
+          )}
+          {isLoginMode && (
+          <p className="mt-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            <button onClick={onGoToLogin} className="text-indigo-600 dark:text-indigo-400 font-bold hover:underline">
+              {t('register.back_to_login', 'Retour à la connexion')}
+            </button>
+          </p>
+          )}
         </div>
       </div>
     </div>

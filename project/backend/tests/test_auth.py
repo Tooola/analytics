@@ -30,12 +30,16 @@ from app.models.saas_tenant import AppNotification, Organization, OrgStatus, Pay
 
 ADMIN = {"email": "admin@example.com", "password": "test-dashboard-password"}
 _OTP_CODES: dict[str, str] = {}
+_CAPTURED_EMAILS: list[dict] = []
 
 
 def _capture_test_email(db, *, to_email, subject, text_body, html_body=None, dev_note=None):
     match = re.search(r"MASTER OTP CODE: (\d{6})", dev_note or "")
     if match:
         _OTP_CODES[to_email.lower()] = match.group(1)
+    _CAPTURED_EMAILS.append(
+        {"to": to_email, "subject": subject, "text_body": text_body, "html_body": html_body}
+    )
     return {"sent_smtp": False, "console_logged": True}
 
 
@@ -312,6 +316,71 @@ class TestCurrentUser:
         ).json()
         otp = next(row for row in restored if row["template_key"] == "otp_verification")
         assert otp["is_customized"] is False
+
+    def test_master_otp_template_is_listed_for_master_ui(self, client, token):
+        listing = client.get(
+            "/api/v1/master/email-templates?language=fr",
+            headers=_auth(token),
+        )
+        assert listing.status_code == 200, listing.text
+        row = next(
+            (r for r in listing.json() if r["template_key"] == "master_otp"), None
+        )
+        assert row is not None, "master_otp template must be editable from Master UI"
+        assert set(row["placeholders"]) >= {"full_name", "code", "expire_minutes"}
+        assert row["is_customized"] is False
+        assert "{{ code }}" in row["subject"]
+
+    def test_master_login_otp_email_renders_default_template(self, client):
+        _CAPTURED_EMAILS.clear()
+        resp = client.post("/api/v1/auth/login", json=ADMIN)
+        assert resp.status_code == 200, resp.text
+        assert _CAPTURED_EMAILS, "Master login must send an OTP e-mail"
+        email = _CAPTURED_EMAILS[-1]
+        code = _OTP_CODES[ADMIN["email"]]
+        assert code in email["subject"]
+        assert "Code de connexion Master" in email["subject"]
+        assert code in email["text_body"]
+        assert email["html_body"], "template must provide an HTML body"
+        assert code in email["html_body"]
+
+    def test_master_login_otp_email_uses_english_template(self, client):
+        _CAPTURED_EMAILS.clear()
+        resp = client.post(
+            "/api/v1/auth/login",
+            json=ADMIN,
+            headers={"accept-language": "en-US,en;q=0.9"},
+        )
+        assert resp.status_code == 200, resp.text
+        email = _CAPTURED_EMAILS[-1]
+        assert "Master login code" in email["subject"]
+        assert "Your Master login code is" in email["text_body"]
+
+    def test_master_otp_template_override_applies_to_next_login(self, client, token):
+        updated = client.put(
+            "/api/v1/master/email-templates/master_otp/fr",
+            headers=_auth(token),
+            json={
+                "subject": "CONNEXION {{ code }}",
+                "text_body": "Code {{ code }} valable {{ expire_minutes }} min.",
+                "html_body": "<p>Code : {{ code }}</p>",
+            },
+        )
+        assert updated.status_code == 200, updated.text
+        try:
+            _CAPTURED_EMAILS.clear()
+            resp = client.post("/api/v1/auth/login", json=ADMIN)
+            assert resp.status_code == 200, resp.text
+            email = _CAPTURED_EMAILS[-1]
+            code = _OTP_CODES[ADMIN["email"]]
+            assert email["subject"] == f"CONNEXION {code}"
+            assert email["text_body"] == f"Code {code} valable 10 min."
+            assert email["html_body"] == f"<p>Code : {code}</p>"
+        finally:
+            client.post(
+                "/api/v1/master/email-templates/master_otp/fr/reset",
+                headers=_auth(token),
+            )
 
     def test_me_api_key_header_is_not_a_token(self, client):
         """An X-API-Key must never authenticate a dashboard route."""

@@ -37,6 +37,7 @@ _ENV_FALLBACKS: dict[tuple[str, str], str] = {
     ("otp", "expire_minutes"): "10",
     ("otp", "resend_cooldown_seconds"): "60",
     ("otp", "max_attempts"): "5",
+    ("otp", "required_on_login"): "true",
     ("trial", "default_days"): "14",
     ("retention", "account_deletion_grace_days"): "30",
     ("retention", "session_history_days"): "180",

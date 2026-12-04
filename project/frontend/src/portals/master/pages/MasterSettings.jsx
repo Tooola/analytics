@@ -450,6 +450,41 @@ export default function MasterSettings() {
                 className="w-full mt-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent font-mono"
               />
             </div>
+            <div className="sm:col-span-2 flex items-center justify-between gap-4 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800">
+              <div>
+                <p className="text-[10px] font-bold uppercase text-slate-400">
+                  {isFr ? 'OTP obligatoire à la connexion client' : 'OTP required on client login'}
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {isFr
+                    ? 'Demande un code à 6 chiffres envoyé par email à chaque connexion.'
+                    : 'Requests a 6-digit code sent by email on every sign-in.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={getVal('otp', 'required_on_login') !== 'false'}
+                onClick={() =>
+                  setVal(
+                    'otp',
+                    'required_on_login',
+                    getVal('otp', 'required_on_login') !== 'false' ? 'false' : 'true'
+                  )
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  getVal('otp', 'required_on_login') !== 'false'
+                    ? 'bg-indigo-600'
+                    : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                    getVal('otp', 'required_on_login') !== 'false' ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         )}
 

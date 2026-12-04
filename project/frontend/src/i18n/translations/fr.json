@@ -544,7 +544,12 @@
     "resend_now": "Renvoyer un nouveau code",
     "verify_btn": "Vérifier",
     "already_account": "Vous avez déjà un compte ?",
-    "login_here": "Se connecter ici"
+    "login_here": "Se connecter ici",
+    "login_header": "Connexion sécurisée",
+    "login_step3_title": "Connexion sécurisée",
+    "login_step3_subtitle": "Saisissez le code à 6 chiffres envoyé pour confirmer votre connexion",
+    "login_verify_btn": "Se connecter",
+    "back_to_login": "Retour à la connexion"
   },
   "onboarding": {
     "logout": "Quitter",

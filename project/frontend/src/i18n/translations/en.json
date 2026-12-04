@@ -544,7 +544,12 @@
     "resend_now": "Resend code",
     "verify_btn": "Verify",
     "already_account": "Already have an account?",
-    "login_here": "Log in here"
+    "login_here": "Log in here",
+    "login_header": "Secure sign-in",
+    "login_step3_title": "Secure sign-in",
+    "login_step3_subtitle": "Enter the 6-digit code sent to confirm your sign-in",
+    "login_verify_btn": "Sign in",
+    "back_to_login": "Back to sign-in"
   },
   "onboarding": {
     "logout": "Sign out",

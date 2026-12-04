@@ -72,6 +72,49 @@ DEFAULT_TEMPLATES: dict[str, dict[str, Any]] = {
             ),
         },
     },
+    "master_otp": {
+        "label_fr": "Code de connexion Master (OTP)",
+        "label_en": "Master login code (OTP)",
+        "placeholders": ("full_name", "code", "expire_minutes"),
+        "fr": {
+            "subject": "{{ code }} — Code de connexion Master Open Analytics AI",
+            "text_body": (
+                "Bonjour {{ full_name }},\n\n"
+                "Votre code de connexion Master est : {{ code }}\n"
+                "Il expire dans {{ expire_minutes }} minutes. Ne le partagez avec personne.\n\n"
+                "Open Analytics AI — ITTIQ"
+            ),
+            "html_body": _html_wrap(
+                "Connexion Master",
+                "<p>Bonjour <strong>{{ full_name }}</strong>, utilisez le code ci-dessous "
+                "pour vous connecter à la console Master :</p>"
+                "<div style=\"margin:24px 0;padding:18px;background:#f8fafc;border:1px dashed #6366f1;"
+                "border-radius:12px;text-align:center;font-size:32px;font-weight:800;"
+                "letter-spacing:8px;color:#4f46e5;\">{{ code }}</div>"
+                "<p>Ce code expire dans <strong>{{ expire_minutes }} minutes</strong>. "
+                "Ne le partagez avec personne.</p>",
+            ),
+        },
+        "en": {
+            "subject": "{{ code }} — Open Analytics AI Master login code",
+            "text_body": (
+                "Hello {{ full_name }},\n\n"
+                "Your Master login code is: {{ code }}\n"
+                "It expires in {{ expire_minutes }} minutes. Never share it.\n\n"
+                "Open Analytics AI — ITTIQ"
+            ),
+            "html_body": _html_wrap(
+                "Master sign-in",
+                "<p>Hello <strong>{{ full_name }}</strong>, use the code below to sign in "
+                "to the Master console:</p>"
+                "<div style=\"margin:24px 0;padding:18px;background:#f8fafc;border:1px dashed #6366f1;"
+                "border-radius:12px;text-align:center;font-size:32px;font-weight:800;"
+                "letter-spacing:8px;color:#4f46e5;\">{{ code }}</div>"
+                "<p>This code expires in <strong>{{ expire_minutes }} minutes</strong>. "
+                "Never share it with anyone.</p>",
+            ),
+        },
+    },
     "team_invitation": {
         "label_fr": "Invitation d'un membre",
         "label_en": "Team member invitation",

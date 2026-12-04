@@ -1492,6 +1492,7 @@ _SETTINGS_SCHEMA: list[tuple[str, str, bool]] = [
     ("otp", "expire_minutes", False),
     ("otp", "resend_cooldown_seconds", False),
     ("otp", "max_attempts", False),
+    ("otp", "required_on_login", False),
     ("trial", "default_days", False),
     ("retention", "account_deletion_grace_days", False),
     ("retention", "session_history_days", False),

@@ -36,6 +36,7 @@ from app.schemas.auth import (
     UserUpdateRequest,
 )
 from app.services.email_service import send_email
+from app.services.email_templates import render_email
 from app.services.platform_config import get_int
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -46,7 +47,13 @@ def _dashboard_otp_hash(user_id: str, code: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _create_dashboard_otp(db: Session, user: User) -> tuple[int, int]:
+def _request_language(request: Request | None) -> str:
+    """Derive the e-mail language from Accept-Language (defaults to French)."""
+    raw = (request.headers.get("accept-language", "fr") if request else "fr") or "fr"
+    return "en" if raw.lower().startswith("en") else "fr"
+
+
+def _create_dashboard_otp(db: Session, user: User, lang: str = "fr") -> tuple[int, int]:
     now = datetime.now(timezone.utc)
     expiry_minutes = get_int(db, "otp", "expire_minutes", 10)
     cooldown_seconds = get_int(db, "otp", "resend_cooldown_seconds", 60)
@@ -64,16 +71,36 @@ def _create_dashboard_otp(db: Session, user: User) -> tuple[int, int]:
         )
     )
     db.commit()
+
+    dev_note = f"MASTER OTP CODE: {code} (expires in {expiry_minutes} min)"
+    # The Master-editable template drives the message; the legacy plain-text
+    # body stays as a safety net so a broken template never blocks login.
+    subject = f"{code} — Code de connexion Master Open Analytics AI"
+    text_body = (
+        f"Bonjour {user.username},\n\n"
+        f"Votre code de connexion Master est : {code}\n"
+        f"Il expire dans {expiry_minutes} minutes. Ne le partagez avec personne.\n"
+    )
+    html_body = None
+    try:
+        message = render_email(
+            db,
+            "master_otp",
+            lang,
+            {"full_name": user.username, "code": code, "expire_minutes": expiry_minutes},
+        )
+        subject = message["subject"]
+        text_body = message["text_body"]
+        html_body = message["html_body"]
+    except Exception:  # pragma: no cover - template fallback must never block auth
+        pass
     send_email(
         db,
         to_email=user.email or "",
-        subject=f"{code} — Code de connexion Master Open Analytics AI",
-        text_body=(
-            f"Bonjour {user.username},\n\n"
-            f"Votre code de connexion Master est : {code}\n"
-            f"Il expire dans {expiry_minutes} minutes. Ne le partagez avec personne.\n"
-        ),
-        dev_note=f"MASTER OTP CODE: {code} (expires in {expiry_minutes} min)",
+        subject=subject,
+        text_body=text_body,
+        html_body=html_body,
+        dev_note=dev_note,
     )
     return expiry_minutes * 60, cooldown_seconds
 
@@ -114,7 +141,7 @@ def login(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Aucune adresse e-mail n'est configurée pour ce compte Master.",
         )
-    expires_in, resend_cooldown = _create_dashboard_otp(db, user)
+    expires_in, resend_cooldown = _create_dashboard_otp(db, user, lang=_request_language(request))
     return LoginChallengeResponse(
         email=user.email,
         otp_expires_in=expires_in,
@@ -199,7 +226,7 @@ def resend_dashboard_otp(
             # Keep the response indistinguishable from an unknown e-mail.
             return {"success": True, "resend_cooldown": cooldown_seconds}
 
-    expires_in, resend_cooldown = _create_dashboard_otp(db, user)
+    expires_in, resend_cooldown = _create_dashboard_otp(db, user, lang=_request_language(request))
     return {
         "success": True,
         "email": user.email,

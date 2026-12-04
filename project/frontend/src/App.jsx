@@ -104,6 +104,9 @@ function AppRoutes() {
   const [masterAuthed, setMasterAuthed] = useState(() => !!getAuthToken());
   const [masterUser, setMasterUser] = useState(null);
   const [pendingOtpEmail, setPendingOtpEmail] = useState('');
+  // 'login' when the OTP step was reached from the sign-in form,
+  // 'register' when it follows the registration wizard.
+  const [otpFlow, setOtpFlow] = useState('register');
 
   useEffect(() => {
     const onUnauthorized = () => {
@@ -194,9 +197,13 @@ function AppRoutes() {
           ) : (
             <ClientLogin
               onBackToLanding={() => navigate('/')}
-              onGoToRegister={() => navigate('/app/register')}
+              onGoToRegister={() => {
+                setOtpFlow('register');
+                navigate('/app/register');
+              }}
               onRequiresOtp={(email) => {
                 setPendingOtpEmail(email);
+                setOtpFlow('login');
                 navigate('/app/verify-otp');
               }}
               onLoginSuccess={(data) => {
@@ -231,6 +238,7 @@ function AppRoutes() {
           <ClientRegisterWizard
             initialStep={3}
             initialOtpEmail={pendingOtpEmail}
+            mode={otpFlow}
             defaultPlan={queryPlan}
             defaultCycle={queryCycle}
             onBackToLanding={() => navigate('/')}
