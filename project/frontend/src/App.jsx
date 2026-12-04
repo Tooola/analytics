@@ -21,6 +21,7 @@ import { ClientAuthProvider, useClientAuth } from './portals/client/ClientAuthCo
 const ClientRegisterWizard = lazy(() => import('./portals/client/pages/ClientRegisterWizard'));
 const ClientOnboardingWizard = lazy(() => import('./portals/client/pages/ClientOnboardingWizard'));
 const ClientInvitationAccept = lazy(() => import('./portals/client/pages/ClientInvitationAccept'));
+const ClientSetupPassword = lazy(() => import('./portals/client/pages/ClientSetupPassword'));
 const ClientPortalShell = lazy(() => import('./portals/client/ClientPortalShell'));
 const MasterPortalShell = lazy(() => import('./portals/master/MasterPortalShell'));
 import { ThemeProvider } from './context/ThemeContext';
@@ -254,6 +255,11 @@ function AppRoutes() {
       <Route
         path="/app/accept-invitation"
         element={<ClientInvitationAccept />}
+      />
+
+      <Route
+        path="/app/setup-password"
+        element={<ClientSetupPassword />}
       />
 
       <Route

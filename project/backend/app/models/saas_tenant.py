@@ -135,6 +135,10 @@ class OrgMember(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     account_deletion_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     account_purge_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Activation account setup (owner created by Master without a password):
+    # a hashed bearer token (7-day expiry) lets the owner pick a password once.
+    setup_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    setup_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     organization: Mapped["Organization"] = relationship(back_populates="members")

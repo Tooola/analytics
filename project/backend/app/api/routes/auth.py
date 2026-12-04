@@ -26,8 +26,10 @@ from app.repositories.user_repo import UserRepository
 from app.schemas.auth import (
     DashboardOtpRequest,
     DashboardOtpResendRequest,
+    ForgotPasswordRequest,
     LoginChallengeResponse,
     LoginRequest,
+    ResetPasswordRequest,
     SelfProfileUpdateRequest,
     TokenResponse,
     UserCreateRequest,
@@ -42,8 +44,8 @@ from app.services.platform_config import get_int
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-def _dashboard_otp_hash(user_id: str, code: str) -> str:
-    value = f"{settings.api_key_hash_secret}:dashboard-login:{user_id}:{code}"
+def _dashboard_otp_hash(user_id: str, code: str, purpose: str = "login") -> str:
+    value = f"{settings.api_key_hash_secret}:dashboard-{purpose}:{user_id}:{code}"
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
@@ -233,6 +235,162 @@ def resend_dashboard_otp(
         "otp_expires_in": expires_in,
         "resend_cooldown": resend_cooldown,
     }
+
+
+def _create_dashboard_reset_otp(db: Session, user: User, lang: str = "fr") -> tuple[int, int]:
+    now = datetime.now(timezone.utc)
+    expiry_minutes = get_int(db, "otp", "expire_minutes", 10)
+    cooldown_seconds = get_int(db, "otp", "resend_cooldown_seconds", 60)
+    db.query(DashboardOtp).filter(
+        DashboardOtp.user_id == user.id,
+        DashboardOtp.consumed_at.is_(None),
+    ).update({"consumed_at": now})
+
+    code = f"{secrets.randbelow(900000) + 100000:06d}"
+    db.add(
+        DashboardOtp(
+            user_id=user.id,
+            code_hash=_dashboard_otp_hash(user.id, code, purpose="reset"),
+            expires_at=now + timedelta(minutes=expiry_minutes),
+        )
+    )
+    db.commit()
+
+    dev_note = f"MASTER RESET OTP CODE: {code} (expires in {expiry_minutes} min)"
+    subject = (
+        f"{code} — Reset your Open Analytics AI password"
+        if lang == "en"
+        else f"{code} — Réinitialisation de votre mot de passe Open Analytics AI"
+    )
+    text_body = (
+        f"Hello {user.username},\n\nYour verification code is: {code}\nIt expires in {expiry_minutes} minutes.\n"
+        if lang == "en"
+        else f"Bonjour {user.username},\n\nVotre code de réinitialisation est : {code}\nIl expire dans {expiry_minutes} minutes.\n"
+    )
+    html_body = None
+    try:
+        message = render_email(
+            db,
+            "password_reset_otp",
+            lang,
+            {"full_name": user.username, "code": code, "expire_minutes": expiry_minutes},
+        )
+        subject = message["subject"]
+        text_body = message["text_body"]
+        html_body = message["html_body"]
+    except Exception:  # pragma: no cover - template fallback must never block reset
+        pass
+    send_email(
+        db,
+        to_email=user.email or "",
+        subject=subject,
+        text_body=text_body,
+        html_body=html_body,
+        dev_note=dev_note,
+    )
+    return expiry_minutes * 60, cooldown_seconds
+
+
+@router.post("/forgot-password")
+@limiter.limit("5/minute")
+def forgot_dashboard_password(
+    body: ForgotPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Send a password reset OTP code to an active Master operator (neutral response)."""
+    expiry_minutes = get_int(db, "otp", "expire_minutes", 10)
+    cooldown_seconds = get_int(db, "otp", "resend_cooldown_seconds", 60)
+    email = str(body.email).strip().lower()
+    user = UserRepository(db).get_by_email(email)
+    if user is None or not user.is_active or not user.email:
+        return {
+            "success": True,
+            "otp_expires_in": expiry_minutes * 60,
+            "resend_cooldown": cooldown_seconds,
+        }
+
+    latest = (
+        db.query(DashboardOtp)
+        .filter(DashboardOtp.user_id == user.id)
+        .order_by(DashboardOtp.created_at.desc())
+        .first()
+    )
+    if latest:
+        created_at = latest.created_at
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        elapsed = (datetime.now(timezone.utc) - created_at).total_seconds()
+        if elapsed < cooldown_seconds:
+            return {
+                "success": True,
+                "otp_expires_in": expiry_minutes * 60,
+                "resend_cooldown": cooldown_seconds,
+            }
+
+    expires_in, resend_cooldown = _create_dashboard_reset_otp(
+        db, user, lang=_request_language(request)
+    )
+    return {
+        "success": True,
+        "otp_expires_in": expires_in,
+        "resend_cooldown": resend_cooldown,
+    }
+
+
+@router.post("/reset-password")
+@limiter.limit("5/minute")
+def reset_dashboard_password(
+    body: ResetPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Verify Master password reset OTP code and set a new password."""
+    email = str(body.email).strip().lower()
+    user = UserRepository(db).get_by_email(email)
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Code invalide ou expiré.")
+
+    otp = (
+        db.query(DashboardOtp)
+        .filter(
+            DashboardOtp.user_id == user.id,
+            DashboardOtp.consumed_at.is_(None),
+        )
+        .order_by(DashboardOtp.created_at.desc())
+        .first()
+    )
+    if otp is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Code invalide ou expiré.")
+
+    now = datetime.now(timezone.utc)
+    expires_at = otp.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= now:
+        otp.consumed_at = now
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Code expiré. Demandez-en un nouveau.")
+
+    max_attempts = get_int(db, "otp", "max_attempts", 5)
+    if otp.attempts >= max_attempts:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Trop de tentatives. Demandez un nouveau code.")
+
+    if not secrets.compare_digest(_dashboard_otp_hash(user.id, body.code, purpose="reset"), otp.code_hash):
+        otp.attempts += 1
+        db.commit()
+        if otp.attempts >= max_attempts:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Trop de tentatives. Demandez un nouveau code.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Code invalide.")
+
+    user.password_hash = hash_password(body.new_password)
+    otp.consumed_at = now
+    db.query(DashboardOtp).filter(
+        DashboardOtp.user_id == user.id,
+        DashboardOtp.consumed_at.is_(None),
+    ).update({"consumed_at": now})
+    db.commit()
+    return {"success": True}
 
 
 @router.get("/me", response_model=UserMeResponse)

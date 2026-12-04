@@ -17,6 +17,11 @@ import pycountry
 from sqlalchemy.orm import Session
 
 from app.models.saas_master import CurrencyRate
+from app.services.currency_market import (
+    BUFFER_RATE_SOURCE,
+    STATIC_USD_BUFFER_RATES,
+    ensure_currency_buffer,
+)
 from app.services.platform_config import get_bool
 
 # Standard ISO region-to-currency baseline for backend fallback when client
@@ -140,16 +145,38 @@ def resolve_currency_rate(db: Session, currency_code: str | None) -> CurrencyRat
     )
     if rate:
         return rate
+    if ensure_currency_buffer(db) > 0:
+        rate = (
+            db.query(CurrencyRate)
+            .filter(CurrencyRate.code == code, CurrencyRate.is_active == True)  # noqa: E712
+            .first()
+        )
+        if rate:
+            return rate
+    if code in STATIC_USD_BUFFER_RATES:
+        meta = STATIC_USD_BUFFER_RATES[code]
+        return CurrencyRate(
+            code=code,
+            symbol=meta["symbol"],
+            name_fr=meta["name_fr"],
+            name_en=meta["name_en"],
+            rate_from_usd=meta["rate_from_usd"],
+            decimals=meta["decimals"],
+            rate_source=BUFFER_RATE_SOURCE,
+            is_active=True,
+        )
     fallback = db.query(CurrencyRate).filter(CurrencyRate.code == "USD").first()
     if fallback:
         return fallback
+    usd_meta = STATIC_USD_BUFFER_RATES["USD"]
     return CurrencyRate(
         code="USD",
-        symbol="$",
-        name_fr="Dollar US",
-        name_en="US Dollar",
-        rate_from_usd=1.0,
-        decimals=2,
+        symbol=usd_meta["symbol"],
+        name_fr=usd_meta["name_fr"],
+        name_en=usd_meta["name_en"],
+        rate_from_usd=usd_meta["rate_from_usd"],
+        decimals=usd_meta["decimals"],
+        rate_source=BUFFER_RATE_SOURCE,
         is_active=True,
     )
 

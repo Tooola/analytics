@@ -82,11 +82,21 @@ def ensure_saas_schema(engine: Engine) -> None:
         member_additions = {
             "account_deletion_requested_at": "TIMESTAMP NULL",
             "account_purge_after": "TIMESTAMP NULL",
+            "setup_token_hash": "VARCHAR(64) NULL",
+            "setup_token_expires_at": "TIMESTAMP NULL",
         }
         for column, sql_type in member_additions.items():
             if column not in member_columns:
                 with engine.begin() as conn:
                     conn.execute(text(f"ALTER TABLE org_members ADD COLUMN {column} {sql_type}"))
+                if column == "setup_token_hash":
+                    with engine.begin() as conn:
+                        conn.execute(
+                            text(
+                                "CREATE INDEX IF NOT EXISTS ix_org_members_setup_token_hash "
+                                "ON org_members (setup_token_hash)"
+                            )
+                        )
 
     session_columns = _get_columns(engine, "org_sessions")
     if session_columns and "impersonator_username" not in session_columns:

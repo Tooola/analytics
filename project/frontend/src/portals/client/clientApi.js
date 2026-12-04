@@ -18,6 +18,10 @@ export const clientApi = {
     http.post('/api/v1/client/auth/resend-otp', { email, language, purpose }),
   login: (email, password, language = 'fr') =>
     http.post('/api/v1/client/auth/login', { email, password, language }),
+  forgotPassword: (email, language = 'fr') =>
+    http.post('/api/v1/client/auth/forgot-password', { email, language }),
+  resetPassword: (payload) => http.post('/api/v1/client/auth/reset-password', payload),
+  setupAccount: (payload) => http.post('/api/v1/client/auth/setup-account', payload),
   acceptInvitation: (payload) => http.post('/api/v1/client/auth/accept-invitation', payload),
   me: () => http.get('/api/v1/client/auth/me'),
   getOverview: () => http.get('/api/v1/client/auth/overview'),

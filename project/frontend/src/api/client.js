@@ -69,6 +69,7 @@ async function request(endpoint, options = {}) {
   const token = getAuthToken();
   const headers = {
     'Content-Type': 'application/json',
+    'Accept-Language': localStorage.getItem('oak_lang') || 'fr',
     // Send the dashboard JWT when a session exists (admin routes need it).
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers || {}),
@@ -135,6 +136,16 @@ export const api = {
     request('/api/v1/auth/resend-otp', {
       method: 'POST',
       body: JSON.stringify({ email }),
+    }),
+  forgotPassword: (email) =>
+    request('/api/v1/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: ({ email, code, new_password }) =>
+    request('/api/v1/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ email, code, new_password }),
     }),
   me: () => request('/api/v1/auth/me'),
 

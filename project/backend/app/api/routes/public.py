@@ -74,7 +74,7 @@ def serialize_plan(
 def get_currencies(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Return active currency conversion rates managed by Master Admin."""
     try:
-        refresh_market_rates(db)
+        refresh_market_rates(db, allow_background=True)
     except Exception as exc:
         logger.warning("Currency rate refresh failed; serving last-known rates: %s", exc)
     currencies = [
@@ -105,7 +105,7 @@ def get_public_plans(
 ) -> dict[str, Any]:
     """Return public active plans automatically converted to the visitor's detected country currency."""
     try:
-        refresh_market_rates(db)
+        refresh_market_rates(db, allow_background=True)
     except Exception as exc:
         logger.warning("Currency rate refresh failed; serving last-known rates: %s", exc)
 
@@ -181,6 +181,7 @@ class ContactLeadIn(BaseModel):
 def submit_contact_lead(
     body: ContactLeadIn,
     background_tasks: BackgroundTasks,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Persist custom/VIP contact inquiry from Landing Page & notify ITTIQ."""
@@ -207,10 +208,12 @@ def submit_contact_lead(
     db.commit()
 
     admin_email = get_setting(db, "smtp", "from_email", "support@civictinz.com")
+    accept_lang = (request.headers.get("accept-language") or "fr").strip().lower()
+    email_lang = "en" if accept_lang.startswith("en") else "fr"
     notification = render_email(
         db,
         "contact_lead_notification",
-        "fr",
+        email_lang,
         {
             "name": lead.name,
             "email": lead.email,

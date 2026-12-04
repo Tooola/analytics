@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -42,7 +42,8 @@ from app.services.currency_country import (
     validate_and_format_phone,
     validate_country_code,
 )
-from app.services.email_service import send_otp_email
+from app.services.email_service import send_email, send_otp_email
+from app.services.email_templates import render_email
 from app.services.client_sessions import issue_client_session
 from app.services.audit_service import record_org_audit
 from app.services.platform_config import get_bool, get_int
@@ -135,6 +136,48 @@ class AcceptInvitationRequest(BaseModel):
         return value
 
 
+class SetupAccountRequest(BaseModel):
+    token: str = Field(..., min_length=20, max_length=256)
+    password: str = Field(..., min_length=8, max_length=128)
+    phone: str | None = Field(default=None, max_length=50)
+
+    @field_validator("password")
+    @classmethod
+    def check_password_strength(cls, value: str) -> str:
+        return _validate_password_complexity(value)
+
+
+def _validate_password_complexity(value: str) -> str:
+    if (
+        len(value) < 8
+        or not re.search(r"[a-z]", value)
+        or not re.search(r"[A-Z]", value)
+        or not re.search(r"[0-9]", value)
+        or not _SPECIAL_RE.search(value)
+    ):
+        raise ValueError(
+            "Le mot de passe doit contenir au moins 8 caractères, une minuscule, "
+            "une majuscule, un chiffre et un caractère spécial."
+        )
+    return value
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+    language: str | None = Field(default=None, max_length=5)
+
+
+class ResetPasswordRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_password_strength(cls, value: str) -> str:
+        return _validate_password_complexity(value)
+
+
 def _slugify(name: str) -> str:
     slug = re.sub(r"[^\w\s-]", "", name.lower())
     slug = re.sub(r"[\s_-]+", "-", slug).strip("-")
@@ -165,6 +208,11 @@ def hash_invitation_token(token: str) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _resolve_client_lang(explicit: str | None, request: Request | None = None) -> str:
+    raw = (explicit or (request.headers.get("accept-language") if request else None) or "fr").strip().lower()
+    return "en" if raw.startswith("en") else "fr"
+
+
 def _create_and_send_otp(
     db: Session,
     member: OrgMember,
@@ -179,7 +227,8 @@ def _create_and_send_otp(
     db.query(EmailOtp).filter(
         EmailOtp.member_id == member.id,
         EmailOtp.consumed_at.is_(None),
-    ).update({"consumed_at": now})
+        or_(EmailOtp.purpose.is_(None), EmailOtp.purpose != "password_reset"),
+    ).update({"consumed_at": now}, synchronize_session=False)
 
     code = f"{secrets.randbelow(900000) + 100000}"
     otp = EmailOtp(
@@ -428,7 +477,11 @@ def verify_otp(
 
     otp = (
         db.query(EmailOtp)
-        .filter(EmailOtp.member_id == member.id, EmailOtp.consumed_at.is_(None))
+        .filter(
+            EmailOtp.member_id == member.id,
+            EmailOtp.consumed_at.is_(None),
+            or_(EmailOtp.purpose.is_(None), EmailOtp.purpose != "password_reset"),
+        )
         .order_by(EmailOtp.created_at.desc())
         .first()
     )
@@ -735,6 +788,68 @@ def accept_invitation(
     }
 
 
+@router.post("/setup-account")
+def setup_account(
+    body: SetupAccountRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Activate an owner account created by the Master admin (setup link)."""
+    raw_token = body.token.strip()
+    hashed_token = hash_invitation_token(raw_token)
+    member = (
+        db.query(OrgMember)
+        .filter(OrgMember.setup_token_hash.isnot(None))
+        .filter(OrgMember.setup_token_hash.in_([hashed_token, raw_token]))
+        .first()
+    )
+    if not member:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Lien d'activation invalide ou introuvable.",
+        )
+
+    now = datetime.now(timezone.utc)
+    expires_at = member.setup_token_expires_at
+    if expires_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Ce lien d'activation a expiré. Contactez l'administrateur.",
+        )
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= now:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Ce lien d'activation a expiré. Contactez l'administrateur.",
+        )
+
+    org = db.get(Organization, member.org_id)
+    if not org:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organisation introuvable.")
+
+    phone = (body.phone or "").strip()
+    member.password_hash = hash_password(body.password)
+    member.email_verified = True
+    member.email_verified_at = member.email_verified_at or now
+    member.is_active = True
+    # Single-use: burn the token so the link cannot be replayed.
+    member.setup_token_hash = None
+    member.setup_token_expires_at = None
+    if phone:
+        org.phone = phone
+    db.commit()
+    db.refresh(member)
+
+    token, ttl = issue_client_session(db, member, org, request)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": ttl,
+        **serialize_client_session(db, member, org),
+    }
+
+
 @router.get("/me")
 def get_me(
     deps: tuple[OrgMember, Organization] = Depends(require_client_member),
@@ -953,3 +1068,217 @@ def get_client_overview(
         ],
         "recent_runs": recent_runs,
     }
+
+
+@router.post("/forgot-password")
+def forgot_password(
+    body: ForgotPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Send a 6-digit password reset OTP to a client member (always neutral response)."""
+    expire_min = get_int(db, "otp", "expire_minutes", 10)
+    cooldown_sec = get_int(db, "otp", "resend_cooldown_seconds", 60)
+    email = body.email.strip().lower()
+    email_lang = _resolve_client_lang(body.language, request)
+
+    member = db.query(OrgMember).filter(func.lower(OrgMember.email) == email).first()
+    if not member or not member.is_active:
+        return {
+            "success": True,
+            "otp_expires_in": expire_min * 60,
+            "resend_cooldown": cooldown_sec,
+        }
+
+    org = db.get(Organization, member.org_id)
+    if not org or org.is_archived or org.is_suspended or org.status == OrgStatus.suspended:
+        return {
+            "success": True,
+            "otp_expires_in": expire_min * 60,
+            "resend_cooldown": cooldown_sec,
+        }
+
+    now = datetime.now(timezone.utc)
+    latest = (
+        db.query(EmailOtp)
+        .filter(EmailOtp.member_id == member.id, EmailOtp.purpose == "password_reset")
+        .order_by(EmailOtp.created_at.desc())
+        .first()
+    )
+    if latest:
+        created = latest.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if (now - created).total_seconds() < cooldown_sec:
+            return {
+                "success": True,
+                "otp_expires_in": expire_min * 60,
+                "resend_cooldown": cooldown_sec,
+            }
+
+    db.query(EmailOtp).filter(
+        EmailOtp.member_id == member.id,
+        EmailOtp.purpose == "password_reset",
+        EmailOtp.consumed_at.is_(None),
+    ).update({"consumed_at": now}, synchronize_session=False)
+
+    code = f"{secrets.randbelow(900000) + 100000:06d}"
+    db.add(
+        EmailOtp(
+            member_id=member.id,
+            email=member.email,
+            code_hash=_hash_otp(member.email, code),
+            purpose="password_reset",
+            expires_at=now + timedelta(minutes=expire_min),
+        )
+    )
+    db.commit()
+
+    subject = (
+        f"{code} — Reset your Open Analytics AI password"
+        if email_lang == "en"
+        else f"{code} — Réinitialisation de votre mot de passe Open Analytics AI"
+    )
+    text_body = (
+        f"Hello {member.full_name},\n\nYour password reset code is: {code}\n"
+        f"It expires in {expire_min} minutes.\n"
+        if email_lang == "en"
+        else f"Bonjour {member.full_name},\n\nVotre code de réinitialisation est : {code}\n"
+        f"Il expire dans {expire_min} minutes.\n"
+    )
+    html_body = None
+    try:
+        rendered = render_email(
+            db,
+            "password_reset_otp",
+            email_lang,
+            {
+                "full_name": member.full_name or member.email,
+                "code": code,
+                "expire_minutes": expire_min,
+            },
+        )
+        subject = rendered["subject"]
+        text_body = rendered["text_body"]
+        html_body = rendered["html_body"] or None
+    except Exception:  # pragma: no cover - template fallback must never block reset
+        pass
+
+    send_email(
+        db,
+        to_email=member.email,
+        subject=subject,
+        text_body=text_body,
+        html_body=html_body,
+        dev_note=f"CLIENT RESET OTP CODE for {member.email}: {code} (expires in {expire_min} min)",
+    )
+    return {
+        "success": True,
+        "otp_expires_in": expire_min * 60,
+        "resend_cooldown": cooldown_sec,
+    }
+
+
+@router.post("/reset-password")
+def reset_password(
+    body: ResetPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Verify a 6-digit password reset OTP, update password, and revoke active sessions."""
+    email = body.email.strip().lower()
+    code = body.code.strip()
+    now = datetime.now(timezone.utc)
+
+    member = db.query(OrgMember).filter(func.lower(OrgMember.email) == email).first()
+    if not member or not member.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Code invalide ou expiré.",
+        )
+
+    org = db.get(Organization, member.org_id)
+    if not org or org.is_archived or org.is_suspended or org.status == OrgStatus.suspended:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Code invalide ou expiré.",
+        )
+
+    otp = (
+        db.query(EmailOtp)
+        .filter(
+            EmailOtp.member_id == member.id,
+            EmailOtp.purpose == "password_reset",
+            EmailOtp.consumed_at.is_(None),
+        )
+        .order_by(EmailOtp.created_at.desc())
+        .first()
+    )
+    if not otp:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Code invalide ou expiré.",
+        )
+
+    expires_at = otp.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= now:
+        otp.consumed_at = now
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Code expiré. Demandez-en un nouveau.",
+        )
+
+    max_attempts = get_int(db, "otp", "max_attempts", 5)
+    if otp.attempts >= max_attempts:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Trop de tentatives. Demandez un nouveau code.",
+        )
+
+    expected_hash = _hash_otp(member.email, code)
+    if not secrets.compare_digest(expected_hash, otp.code_hash):
+        otp.attempts += 1
+        db.commit()
+        if otp.attempts >= max_attempts:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Trop de tentatives. Demandez un nouveau code.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Code invalide.",
+        )
+
+    member.password_hash = hash_password(body.new_password)
+    member.email_verified = True
+    member.email_verified_at = member.email_verified_at or now
+    otp.consumed_at = now
+
+    db.query(EmailOtp).filter(
+        EmailOtp.member_id == member.id,
+        EmailOtp.purpose == "password_reset",
+        EmailOtp.consumed_at.is_(None),
+    ).update({"consumed_at": now}, synchronize_session=False)
+
+    # Revoke active sessions on password reset so compromised tokens expire immediately.
+    db.query(OrgSession).filter(
+        OrgSession.member_id == member.id,
+        OrgSession.revoked_at.is_(None),
+    ).update({"revoked_at": now}, synchronize_session=False)
+
+    record_org_audit(
+        db,
+        org=org,
+        actor=member,
+        request=request,
+        action="auth.password_reset",
+        resource_type="member",
+        resource_id=member.id,
+        summary=f"Password reset via OTP for {member.email}",
+        details={"via": "otp"},
+    )
+    db.commit()
+    return {"success": True}

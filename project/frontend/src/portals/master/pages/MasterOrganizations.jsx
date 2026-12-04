@@ -583,13 +583,21 @@ export default function MasterOrganizations() {
                 className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
               />
               <input
-                required
                 type="password"
-                placeholder="Mot de passe (8+ chars) *"
+                placeholder={
+                  isFr
+                    ? 'Mot de passe propriétaire (optionnel — 8+ chars)'
+                    : 'Owner password (optional — 8+ chars)'
+                }
                 value={createForm.owner_password}
                 onChange={(e) => setCreateForm({ ...createForm, owner_password: e.target.value })}
                 className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
               />
+              <p className="sm:col-span-2 text-[10px] text-slate-400 -mt-1">
+                {isFr
+                  ? 'Vide = email d’activation envoyé au propriétaire (lien valable 7 jours pour choisir son mot de passe).'
+                  : 'Empty = an activation e-mail is sent to the owner (7-day link to choose their password).'}
+              </p>
               <input
                 type="number"
                 placeholder="Override max_requests (-1 = illimité)"

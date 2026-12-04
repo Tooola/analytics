@@ -162,7 +162,7 @@ export default function MasterSettings() {
         className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4 text-xs"
       >
         <div className="flex items-start gap-3">
-          <div className="h-9 w-9 rounded-xl bg-slate-900 dark:bg-slate-800 text-white flex items-center justify-center shrink-0">
+          <div className="h-9 w-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
             <User className="h-4 w-4" />
           </div>
           <div>
@@ -213,7 +213,7 @@ export default function MasterSettings() {
           <button
             type="submit"
             disabled={profileSaving}
-            className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 text-white font-bold disabled:opacity-50"
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold shadow-sm shadow-indigo-600/25 disabled:opacity-50 transition-colors"
           >
             {profileSaving ? '…' : isFr ? 'Mettre à jour mon profil' : 'Update my profile'}
           </button>
@@ -344,7 +344,7 @@ export default function MasterSettings() {
                 type="button"
                 onClick={handleSendTestEmail}
                 disabled={sendingTest}
-                className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 text-white font-bold flex items-center gap-1.5"
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold shadow-sm shadow-indigo-600/25 flex items-center gap-1.5 transition-colors disabled:opacity-60"
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>{sendingTest ? '...' : isFr ? 'Envoyer un email de test' : 'Send Test Email'}</span>

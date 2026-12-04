@@ -31,6 +31,61 @@ def _html_wrap(title: str, body: str) -> str:
 
 
 DEFAULT_TEMPLATES: dict[str, dict[str, Any]] = {
+    "org_owner_setup": {
+        "label_fr": "Activation du compte propriétaire",
+        "label_en": "Owner account activation",
+        "placeholders": ("full_name", "org_name", "setup_url", "expire_days"),
+        "fr": {
+            "subject": "Activez votre compte {{ org_name }} — Open Analytics AI",
+            "text_body": (
+                "Bonjour {{ full_name }},\n\n"
+                "Votre espace {{ org_name }} a été créé par notre équipe. "
+                "Choisissez votre mot de passe pour activer votre compte :\n\n"
+                "{{ setup_url }}\n\n"
+                "Ce lien expire dans {{ expire_days }} jours. "
+                "Si vous n'êtes pas à l'origine de cette demande, ignorez cet email.\n\n"
+                "Open Analytics AI — ITTIQ"
+            ),
+            "html_body": _html_wrap(
+                "Activez votre compte",
+                "<p>Bonjour <strong>{{ full_name }}</strong>, votre espace "
+                "<strong>{{ org_name }}</strong> a été créé par notre équipe. "
+                "Choisissez votre mot de passe pour activer votre compte :</p>"
+                "<p style=\"margin:24px 0;text-align:center;\">"
+                "<a href=\"{{ setup_url }}\" style=\"display:inline-block;padding:12px 24px;"
+                "background:#4f46e5;color:#ffffff;text-decoration:none;border-radius:10px;"
+                "font-weight:700;\">Choisir mon mot de passe</a></p>"
+                "<p style=\"font-size:12px;color:#94a3b8;\">Ce lien expire dans "
+                "<strong>{{ expire_days }} jours</strong>. Si vous n'êtes pas à l'origine "
+                "de cette demande, ignorez cet email.</p>",
+            ),
+        },
+        "en": {
+            "subject": "Activate your {{ org_name }} account — Open Analytics AI",
+            "text_body": (
+                "Hello {{ full_name }},\n\n"
+                "Your {{ org_name }} workspace was created by our team. "
+                "Choose a password to activate your account:\n\n"
+                "{{ setup_url }}\n\n"
+                "This link expires in {{ expire_days }} days. "
+                "If you did not request this, ignore this email.\n\n"
+                "Open Analytics AI — ITTIQ"
+            ),
+            "html_body": _html_wrap(
+                "Activate your account",
+                "<p>Hello <strong>{{ full_name }}</strong>, your "
+                "<strong>{{ org_name }}</strong> workspace was created by our team. "
+                "Choose a password to activate your account:</p>"
+                "<p style=\"margin:24px 0;text-align:center;\">"
+                "<a href=\"{{ setup_url }}\" style=\"display:inline-block;padding:12px 24px;"
+                "background:#4f46e5;color:#ffffff;text-decoration:none;border-radius:10px;"
+                "font-weight:700;\">Choose my password</a></p>"
+                "<p style=\"font-size:12px;color:#94a3b8;\">This link expires in "
+                "<strong>{{ expire_days }} days</strong>. If you did not request this, "
+                "ignore this email.</p>",
+            ),
+        },
+    },
     "otp_verification": {
         "label_fr": "Code de vérification (OTP)",
         "label_en": "Verification code (OTP)",
@@ -112,6 +167,53 @@ DEFAULT_TEMPLATES: dict[str, dict[str, Any]] = {
                 "letter-spacing:8px;color:#4f46e5;\">{{ code }}</div>"
                 "<p>This code expires in <strong>{{ expire_minutes }} minutes</strong>. "
                 "Never share it with anyone.</p>",
+            ),
+        },
+    },
+    "password_reset_otp": {
+        "label_fr": "Réinitialisation mot de passe (OTP)",
+        "label_en": "Password reset code (OTP)",
+        "placeholders": ("full_name", "code", "expire_minutes"),
+        "fr": {
+            "subject": "{{ code }} — Réinitialisation de votre mot de passe Open Analytics AI",
+            "text_body": (
+                "Bonjour {{ full_name }},\n\n"
+                "Vous avez demandé la réinitialisation de votre mot de passe.\n"
+                "Votre code de vérification est : {{ code }}\n"
+                "Ce code expire dans {{ expire_minutes }} minutes.\n\n"
+                "Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.\n\n"
+                "Open Analytics AI — ITTIQ"
+            ),
+            "html_body": _html_wrap(
+                "Réinitialisation du mot de passe",
+                "<p>Bonjour <strong>{{ full_name }}</strong>, utilisez le code ci-dessous "
+                "pour réinitialiser votre mot de passe :</p>"
+                "<div style=\"margin:24px 0;padding:18px;background:#f8fafc;border:1px dashed #6366f1;"
+                "border-radius:12px;text-align:center;font-size:32px;font-weight:800;"
+                "letter-spacing:8px;color:#4f46e5;\">{{ code }}</div>"
+                "<p>Ce code expire dans <strong>{{ expire_minutes }} minutes</strong>. "
+                "Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet e-mail.</p>",
+            ),
+        },
+        "en": {
+            "subject": "{{ code }} — Reset your Open Analytics AI password",
+            "text_body": (
+                "Hello {{ full_name }},\n\n"
+                "You requested a password reset.\n"
+                "Your verification code is: {{ code }}\n"
+                "It expires in {{ expire_minutes }} minutes.\n\n"
+                "If you did not request this, you can safely ignore this email.\n\n"
+                "Open Analytics AI — ITTIQ"
+            ),
+            "html_body": _html_wrap(
+                "Password reset",
+                "<p>Hello <strong>{{ full_name }}</strong>, use the code below "
+                "to reset your password:</p>"
+                "<div style=\"margin:24px 0;padding:18px;background:#f8fafc;border:1px dashed #6366f1;"
+                "border-radius:12px;text-align:center;font-size:32px;font-weight:800;"
+                "letter-spacing:8px;color:#4f46e5;\">{{ code }}</div>"
+                "<p>This code expires in <strong>{{ expire_minutes }} minutes</strong>. "
+                "If you did not request this, simply ignore this email.</p>",
             ),
         },
     },

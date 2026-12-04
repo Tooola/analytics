@@ -7,19 +7,23 @@ token type `dashboard`). Client organization JWTs are strictly rejected.
 from __future__ import annotations
 
 import json
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_dashboard_user
+from app.api.routes.client_auth import hash_invitation_token
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.logging import get_logger
 from app.core.security import hash_password
+from app.core.urls import resolve_frontend_base_url
 from app.models import AnalysisRun, Application, Insight, User, UserRole
 from app.models.saas_master import (
     AddonCatalog,
@@ -59,6 +63,7 @@ from app.services.retention_service import apply_due_retention
 from app.services.notifications_service import notify_payment_transition
 
 router = APIRouter(prefix="/master", tags=["master-admin"])
+logger = get_logger(__name__)
 
 
 def _require_admin_role(user: User) -> None:
@@ -306,12 +311,23 @@ class AdminCreateOrgRequest(BaseModel):
     owner_first_name: str = Field(..., min_length=1, max_length=100)
     owner_last_name: str = Field(..., min_length=1, max_length=100)
     owner_email: EmailStr
-    owner_password: str = Field(..., min_length=8, max_length=128)
+    # Optional: when empty, an activation e-mail with a 7-day setup link is
+    # sent to the owner instead (they pick their own password).
+    owner_password: str | None = Field(default=None, min_length=8, max_length=128)
+
+    @field_validator("owner_password", mode="before")
+    @classmethod
+    def empty_password_becomes_none(cls, value: Any) -> Any:
+        # The Master UI sends "" when the admin leaves the field blank.
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     custom_max_requests: int | None = None
     custom_max_apps: int | None = None
     custom_max_members: int | None = None
     custom_history_days: int | None = None
+    language: str | None = Field(default=None, max_length=5)
 
 
 class AdminUpdateOrgRequest(BaseModel):
@@ -365,6 +381,7 @@ def list_organizations(
 @router.post("/organizations", status_code=status.HTTP_201_CREATED)
 def create_organization_manual(
     body: AdminCreateOrgRequest,
+    request: Request,
     current_user: User = Depends(require_dashboard_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -414,22 +431,63 @@ def create_organization_manual(
     db.flush()
 
     full_name = f"{body.owner_first_name.strip()} {body.owner_last_name.strip()}".strip()
+    password = (body.owner_password or "").strip()
+    setup_token: str | None = None
+    if password:
+        password_hash = hash_password(password)
+    else:
+        # No password given: create the owner with an unusable hash and send
+        # an activation link (hashed token, 7-day expiry) instead.
+        setup_token = secrets.token_urlsafe(32)
+        # Unusable sentinel hash (stays under bcrypt's 72-byte limit).
+        password_hash = hash_password(f"setup:{secrets.token_hex(12)}")
     owner = OrgMember(
         org_id=org.id,
         first_name=body.owner_first_name.strip(),
         last_name=body.owner_last_name.strip(),
         full_name=full_name,
         email=email,
-        password_hash=hash_password(body.owner_password),
+        password_hash=password_hash,
         role=OrgMemberRole.owner,
         email_verified=True,
         email_verified_at=now,
         is_active=True,
+        setup_token_hash=hash_invitation_token(setup_token) if setup_token else None,
+        setup_token_expires_at=(now + timedelta(days=7)) if setup_token else None,
     )
     db.add(owner)
     seed_default_role_permissions(db, org.id)
     db.commit()
     db.refresh(org)
+
+    if setup_token:
+        setup_base = resolve_frontend_base_url(request, db=db).rstrip("/")
+        setup_url = f"{setup_base}/app/setup-password?token={setup_token}"
+        raw_lang = (body.language or request.headers.get("accept-language") or "fr").strip().lower()
+        email_lang = "en" if raw_lang.startswith("en") else "fr"
+        try:
+            message = render_email(
+                db,
+                "org_owner_setup",
+                email_lang,
+                {
+                    "full_name": full_name,
+                    "org_name": org.name,
+                    "setup_url": setup_url,
+                    "expire_days": 7,
+                },
+            )
+            send_email(
+                db,
+                to_email=email,
+                subject=message["subject"],
+                text_body=message["text_body"],
+                html_body=message["html_body"] or None,
+                dev_note=f"ORG SETUP LINK for {email} (org {org.id})",
+            )
+        except Exception:  # pragma: no cover - e-mail failure must not block creation
+            logger.exception("Failed to send owner setup e-mail for %s", email)
+
     return _serialize_org(db, org)
 
 
