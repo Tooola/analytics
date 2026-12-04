@@ -1026,7 +1026,7 @@ export default function ClientRegisterWizard({
                 <button
                   type="submit"
                   disabled={submitting || otpDigits.join('').length !== 6}
-                  className="py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-bold text-xs shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-1.5 transition-all"
+                  className="w-full px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-bold text-xs shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-1.5 transition-all"
                 >
                   {submitting ? (
                     <RefreshCw className="h-4 w-4 animate-spin" />
