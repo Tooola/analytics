@@ -30,6 +30,9 @@ function countryFlag(code) {
   );
 }
 
+const inputClass =
+  'w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500';
+
 export default function ClientSettings({ initialSubTab = 'profile', navNonce = 0, onSubTabChange, onLogout }) {
   const { language, setLanguage } = useLanguage();
   const { theme, toggleTheme } = useTheme();
