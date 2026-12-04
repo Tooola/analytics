@@ -53,7 +53,7 @@ from app.services.email_templates import (
     reset_email_template,
     upsert_email_template,
 )
-from app.services.platform_config import get_bool, get_setting, set_setting
+from app.services.platform_config import get_bool, get_int, get_setting, set_setting
 from app.services.quota_service import get_effective_limits, seed_default_role_permissions
 from app.services.retention_service import apply_due_retention
 from app.services.notifications_service import notify_payment_transition
@@ -549,6 +549,7 @@ def impersonate_organization(
     }
 
 
+@router.post("/organizations/{org_id}/delete")
 @router.delete("/organizations/{org_id}")
 def delete_organization(
     org_id: str,

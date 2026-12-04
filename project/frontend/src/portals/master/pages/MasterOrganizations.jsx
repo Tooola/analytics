@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Ban,
   Archive,
   Building2,
   CheckCircle2,
   Edit3,
-  ExternalLink,
   Plus,
+  Power,
   RotateCcw,
   Search,
   Trash2,
@@ -205,22 +204,6 @@ export default function MasterOrganizations() {
       );
       await loadData();
     } catch (err) {
-      setError(err.message);
-    }
-  };
-
-  const handleImpersonate = async (orgId) => {
-    const popup = window.open('about:blank', '_blank');
-    if (!popup) {
-      setError(isFr ? 'Autorisez les fenêtres contextuelles pour ouvrir la session d’assistance.' : 'Allow pop-ups to open the support session.');
-      return;
-    }
-    try {
-      const data = await masterApi.impersonateOrg(orgId);
-      const hash = new URLSearchParams({ oak_impersonation: data.access_token });
-      popup.location.replace(`${window.location.origin}/app#${hash.toString()}`);
-    } catch (err) {
-      popup.close();
       setError(err.message);
     }
   };
@@ -463,11 +446,19 @@ export default function MasterOrganizations() {
                           <RotateCcw className="h-3.5 w-3.5" />
                         </button>
                         <button
-                          onClick={() => handleImpersonate(o.id)}
-                          className="p-1.5 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950 text-indigo-600"
-                          title={isFr ? "Se connecter en tant que l'org (1h)" : 'Impersonate org (1h)'}
+                          type="button"
+                          role="switch"
+                          aria-checked={!o.is_suspended}
+                          onClick={() => handleToggleSuspend(o)}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold border transition-colors ${
+                            o.is_suspended
+                              ? 'bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200'
+                              : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900 hover:bg-amber-50 hover:text-amber-700 hover:border-amber-200'
+                          }`}
+                          title={o.is_suspended ? (isFr ? 'Réactiver (ON)' : 'Reactivate (ON)') : (isFr ? 'Suspendre (OFF)' : 'Suspend (OFF)')}
                         >
-                          <ExternalLink className="h-3.5 w-3.5" />
+                          <Power className="h-3 w-3" />
+                          <span>{o.is_suspended ? 'OFF' : 'ON'}</span>
                         </button>
                         {o.is_archived ? (
                           <>
@@ -490,13 +481,6 @@ export default function MasterOrganizations() {
                           </>
                         ) : (
                           <>
-                            <button
-                              onClick={() => handleToggleSuspend(o)}
-                              className="p-1.5 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-950 text-amber-600"
-                              title={o.is_suspended ? (isFr ? 'Réactiver' : 'Reactivate') : (isFr ? 'Suspendre' : 'Suspend')}
-                            >
-                              <Ban className="h-3.5 w-3.5" />
-                            </button>
                             <button
                               onClick={() => handleArchive(o)}
                               className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600"

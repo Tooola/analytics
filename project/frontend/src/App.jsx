@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect } from 'react';
 import {
   BrowserRouter,
   Routes,
@@ -16,12 +16,13 @@ import AppsManager from './pages/AppsManager';
 import UsersManager from './pages/UsersManager';
 import Login from './pages/Login';
 import ClientLogin from './pages/client/ClientLogin';
-import ClientRegisterWizard from './portals/client/pages/ClientRegisterWizard';
-import ClientOnboardingWizard from './portals/client/pages/ClientOnboardingWizard';
-import ClientInvitationAccept from './portals/client/pages/ClientInvitationAccept';
-import ClientPortalShell from './portals/client/ClientPortalShell';
-import MasterPortalShell from './portals/master/MasterPortalShell';
 import { ClientAuthProvider, useClientAuth } from './portals/client/ClientAuthContext';
+
+const ClientRegisterWizard = lazy(() => import('./portals/client/pages/ClientRegisterWizard'));
+const ClientOnboardingWizard = lazy(() => import('./portals/client/pages/ClientOnboardingWizard'));
+const ClientInvitationAccept = lazy(() => import('./portals/client/pages/ClientInvitationAccept'));
+const ClientPortalShell = lazy(() => import('./portals/client/ClientPortalShell'));
+const MasterPortalShell = lazy(() => import('./portals/master/MasterPortalShell'));
 import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
 import { ConfirmProvider } from './shared/components/ConfirmDialog';
@@ -155,7 +156,14 @@ function AppRoutes() {
   const queryCycle = searchParams.get('cycle') || sessionStorage.getItem('oak_intended_cycle') || 'monthly';
 
   return (
-    <Routes>
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-xs text-slate-400">
+          Chargement...
+        </div>
+      }
+    >
+      <Routes>
       {/* PORTAIL 1 — PUBLIC */}
       <Route
         path="/"
@@ -292,7 +300,8 @@ function AppRoutes() {
 
       {/* Fallback */}
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }
 
