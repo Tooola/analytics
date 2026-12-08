@@ -1,3 +1,4 @@
+plutot regler la Section Account il faut qu'on regle le probleme, pourquoi ca fait page blanche si je viens sur la page : Dans la partie seeting du client
 # Plan & Guide de Déploiement cPanel (`DEPLOYMENT_RUNBOOK.md`)
 
 Ce document sert de référence unique pour l'équipe et pour l'assistant IA après **chaque modification** sur le projet **Open Analytics AI**.

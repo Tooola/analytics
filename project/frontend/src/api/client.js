@@ -166,6 +166,13 @@ export const api = {
       method: 'DELETE',
     }),
 
+  // Public One-Time quote preview
+  getOneTimeQuote: (payload) =>
+    request('/api/v1/public/onetime-quote', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   // Quick Analyze (No registration needed)
   quickAnalyze: ({ data, analysis = ['summary', 'trend', 'anomaly'], include_ai = true, label = 'quick-test', language = 'fr' }) =>
     request('/api/v1/analyze/quick', {

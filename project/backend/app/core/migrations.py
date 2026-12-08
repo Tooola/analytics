@@ -64,6 +64,20 @@ def ensure_saas_schema(engine: Engine) -> None:
                 with engine.begin() as conn:
                     conn.execute(text(f"ALTER TABLE currency_rates ADD COLUMN {column} {sql_type}"))
 
+    plan_cols_now = _get_columns(engine, "plans")
+    if plan_cols_now:
+        plan_additions = {
+            "max_requests_per_day": "INTEGER NOT NULL DEFAULT -1",
+            "max_requests_per_week": "INTEGER NOT NULL DEFAULT -1",
+            "one_time_enabled": "BOOLEAN NOT NULL DEFAULT TRUE",
+            "one_time_discount_percent": "FLOAT NOT NULL DEFAULT 25.0",
+            "one_time_duration_days": "INTEGER NOT NULL DEFAULT 30",
+        }
+        for column, sql_type in plan_additions.items():
+            if column not in plan_cols_now:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE plans ADD COLUMN {column} {sql_type}"))
+
     org_columns = _get_columns(engine, "organizations")
     if org_columns:
         org_additions = {
@@ -71,6 +85,13 @@ def ensure_saas_schema(engine: Engine) -> None:
             "archived_at": "TIMESTAMP NULL",
             "deletion_requested_at": "TIMESTAMP NULL",
             "scheduled_purge_at": "TIMESTAMP NULL",
+            "max_requests_per_day": "INTEGER NOT NULL DEFAULT -1",
+            "max_requests_per_week": "INTEGER NOT NULL DEFAULT -1",
+            "requests_today": "INTEGER NOT NULL DEFAULT 0",
+            "quota_day": "VARCHAR(10) NULL",
+            "requests_this_week": "INTEGER NOT NULL DEFAULT 0",
+            "quota_week": "VARCHAR(10) NULL",
+            "expiry_warning_sent_at": "TIMESTAMP NULL",
         }
         for column, sql_type in org_additions.items():
             if column not in org_columns:
@@ -114,6 +135,16 @@ def ensure_saas_schema(engine: Engine) -> None:
         from app.models.saas_tenant import OrgMemberAppAccess
 
         OrgMemberAppAccess.__table__.create(bind=engine, checkfirst=True)
+
+    run_cols = _get_columns(engine, "analysis_runs")
+    if run_cols and "export_usage_json" not in run_cols:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE analysis_runs ADD COLUMN export_usage_json TEXT NULL"))
+
+    addon_cols = _get_columns(engine, "org_addons")
+    if addon_cols and "used_quantity" not in addon_cols:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE org_addons ADD COLUMN used_quantity INTEGER NOT NULL DEFAULT 0"))
 
     session_columns = _get_columns(engine, "org_sessions")
     if session_columns and "impersonator_username" not in session_columns:

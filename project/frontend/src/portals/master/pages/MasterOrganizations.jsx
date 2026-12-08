@@ -48,9 +48,12 @@ export default function MasterOrganizations() {
     owner_email: '',
     owner_password: '',
     custom_max_requests: '',
+    custom_max_requests_per_day: '',
+    custom_max_requests_per_week: '',
     custom_max_apps: '',
     custom_max_members: '',
     custom_history_days: '',
+    custom_duration_days: '',
     custom_trial_days: '',
   });
 
@@ -110,9 +113,12 @@ export default function MasterOrganizations() {
         currency: createForm.currency || null,
         phone: createForm.phone || null,
         custom_max_requests: createForm.custom_max_requests !== '' ? Number(createForm.custom_max_requests) : null,
+        custom_max_requests_per_day: createForm.custom_max_requests_per_day !== '' ? Number(createForm.custom_max_requests_per_day) : null,
+        custom_max_requests_per_week: createForm.custom_max_requests_per_week !== '' ? Number(createForm.custom_max_requests_per_week) : null,
         custom_max_apps: createForm.custom_max_apps !== '' ? Number(createForm.custom_max_apps) : null,
         custom_max_members: createForm.custom_max_members !== '' ? Number(createForm.custom_max_members) : null,
         custom_history_days: createForm.custom_history_days !== '' ? Number(createForm.custom_history_days) : null,
+        custom_duration_days: createForm.custom_duration_days !== '' ? Number(createForm.custom_duration_days) : null,
         custom_trial_days: createForm.custom_trial_days !== '' ? Number(createForm.custom_trial_days) : null,
       };
       await masterApi.createOrganization(payload);
@@ -132,9 +138,12 @@ export default function MasterOrganizations() {
         owner_email: '',
         owner_password: '',
         custom_max_requests: '',
+        custom_max_requests_per_day: '',
+        custom_max_requests_per_week: '',
         custom_max_apps: '',
         custom_max_members: '',
         custom_history_days: '',
+        custom_duration_days: '',
         custom_trial_days: '',
       });
       setFeedback(isFr ? 'Organisation créée et activée avec succès.' : 'Organization created and activated.');
@@ -154,6 +163,8 @@ export default function MasterOrganizations() {
       is_suspended: org.is_suspended,
       suspended_reason: org.suspended_reason || '',
       max_requests: org.base_max_requests,
+      max_requests_per_day: org.base_max_requests_per_day ?? -1,
+      max_requests_per_week: org.base_max_requests_per_week ?? -1,
       max_apps: org.base_max_apps,
       max_members: org.base_max_members,
       history_days: org.base_history_days,
@@ -175,6 +186,8 @@ export default function MasterOrganizations() {
       await masterApi.updateOrganization(editingOrg.id, {
         ...editForm,
         max_requests: Number(editForm.max_requests),
+        max_requests_per_day: Number(editForm.max_requests_per_day ?? -1),
+        max_requests_per_week: Number(editForm.max_requests_per_week ?? -1),
         max_apps: Number(editForm.max_apps),
         max_members: Number(editForm.max_members),
         history_days: Number(editForm.history_days),
@@ -638,6 +651,7 @@ export default function MasterOrganizations() {
                 >
                   <option value="monthly">{isFr ? 'Mensuel' : 'Monthly'}</option>
                   <option value="yearly">{isFr ? 'Annuel' : 'Yearly'}</option>
+                  <option value="one_time">{isFr ? 'Paiement unique (Pass)' : 'One-Time Pass'}</option>
                 </select>
               </div>
               <div>
@@ -726,6 +740,26 @@ export default function MasterOrganizations() {
                 />
               </div>
               <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Max requêtes / jour (-1 = ∞)' : 'Max / day (-1 = ∞)'}</label>
+                <input
+                  type="number"
+                  placeholder={selectedPlan ? String(selectedPlan.max_requests_per_day ?? -1) : '-1'}
+                  value={createForm.custom_max_requests_per_day}
+                  onChange={(e) => setCreateForm({ ...createForm, custom_max_requests_per_day: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Max requêtes / semaine (-1 = ∞)' : 'Max / week (-1 = ∞)'}</label>
+                <input
+                  type="number"
+                  placeholder={selectedPlan ? String(selectedPlan.max_requests_per_week ?? -1) : '-1'}
+                  value={createForm.custom_max_requests_per_week}
+                  onChange={(e) => setCreateForm({ ...createForm, custom_max_requests_per_week: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
                 <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Nombre max d’applications (-1 = ∞)' : 'Max applications (-1 = ∞)'}</label>
                 <input
                   type="number"
@@ -755,6 +789,20 @@ export default function MasterOrganizations() {
                   className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
                 />
               </div>
+              {createForm.billing_cycle === 'one_time' && (
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Durée Pass One-Time (jours)' : 'One-Time duration (days)'}</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="1095"
+                    placeholder={selectedPlan ? String(selectedPlan.one_time_duration_days ?? 30) : '30'}
+                    value={createForm.custom_duration_days}
+                    onChange={(e) => setCreateForm({ ...createForm, custom_duration_days: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                  />
+                </div>
+              )}
               {createForm.status === 'trial' && (
                 <div>
                   <label className="text-[10px] font-bold uppercase text-slate-400">{isFr ? 'Durée d’essai (jours)' : 'Trial days'}</label>
@@ -817,6 +865,7 @@ export default function MasterOrganizations() {
                 >
                   <option value="active">Active</option>
                   <option value="trial">Trial</option>
+                  <option value="expired">Expired</option>
                   <option value="past_due">Past Due</option>
                   <option value="suspended">Suspended</option>
                   <option value="cancelled">Cancelled</option>
@@ -831,6 +880,7 @@ export default function MasterOrganizations() {
                 >
                   <option value="monthly">Monthly</option>
                   <option value="yearly">Yearly</option>
+                  <option value="one_time">One-Time Pass</option>
                 </select>
               </div>
               <div>
@@ -839,6 +889,24 @@ export default function MasterOrganizations() {
                   type="number"
                   value={editForm.max_requests}
                   onChange={(e) => setEditForm({ ...editForm, max_requests: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">Max / jour (-1 = ∞)</label>
+                <input
+                  type="number"
+                  value={editForm.max_requests_per_day}
+                  onChange={(e) => setEditForm({ ...editForm, max_requests_per_day: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">Max / sem (-1 = ∞)</label>
+                <input
+                  type="number"
+                  value={editForm.max_requests_per_week}
+                  onChange={(e) => setEditForm({ ...editForm, max_requests_per_week: e.target.value })}
                   className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
                 />
               </div>

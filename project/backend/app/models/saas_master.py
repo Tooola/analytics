@@ -55,10 +55,17 @@ class Plan(Base):
 
     # Quotas (-1 = unlimited)
     max_requests: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
+    max_requests_per_day: Mapped[int] = mapped_column(Integer, default=-1, nullable=False)
+    max_requests_per_week: Mapped[int] = mapped_column(Integer, default=-1, nullable=False)
     max_apps: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     max_members: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     history_days: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
     trial_days: Mapped[int] = mapped_column(Integer, default=14, nullable=False)
+
+    # One-Time Pass options (non-recurring allocation using the plan's exact resources)
+    one_time_enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
+    one_time_discount_percent: Mapped[float] = mapped_column(Float, default=25.0, nullable=False)
+    one_time_duration_days: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
 
     ai_enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
     ai_priority: Mapped[bool] = mapped_column(default=False, nullable=False)

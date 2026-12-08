@@ -65,6 +65,55 @@ export function ConfirmProvider({ children }) {
                 <p id="confirm-dialog-description" className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                   {dialog.message || (isFr ? 'Voulez-vous continuer ?' : 'Do you want to continue?')}
                 </p>
+                {dialog.receipt && (
+                  <div className="mt-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/70 p-3.5 space-y-2.5 text-xs">
+                    {dialog.receipt.badge && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 text-[10px] font-extrabold uppercase tracking-wider">
+                          {dialog.receipt.badge}
+                        </span>
+                        {dialog.receipt.discountNote && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 text-[10px] font-extrabold">
+                            {dialog.receipt.discountNote}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {Array.isArray(dialog.receipt.rows) && dialog.receipt.rows.length > 0 && (
+                      <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
+                        {dialog.receipt.rows.map((row, idx) => (
+                          <div key={idx} className="py-1.5 flex items-center justify-between gap-3">
+                            <span className="text-slate-600 dark:text-slate-300">{row.label}</span>
+                            <span className="font-mono font-bold text-slate-900 dark:text-white shrink-0">
+                              {row.value}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {dialog.receipt.paymentMethod && (
+                      <div className="pt-1.5 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-slate-500">{isFr ? 'Moyen de paiement' : 'Payment method'}</span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">{dialog.receipt.paymentMethod}</span>
+                      </div>
+                    )}
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-baseline justify-between gap-2">
+                      <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                        {dialog.receipt.totalLabel || (isFr ? 'Total à payer' : 'Total due')}
+                      </span>
+                      <div className="flex items-baseline gap-2">
+                        {dialog.receipt.strikethroughTotal && (
+                          <span className="text-xs line-through text-slate-400 font-mono">
+                            {dialog.receipt.strikethroughTotal}
+                          </span>
+                        )}
+                        <span className="text-base font-black font-mono text-indigo-600 dark:text-indigo-400">
+                          {dialog.receipt.totalValue}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
                 {dialog.requireText && (
                   <label className="mt-4 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                     {dialog.requireTextLabel || (isFr ? `Saisissez « ${dialog.requireText} » pour confirmer.` : `Type “${dialog.requireText}” to confirm.`)}

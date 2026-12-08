@@ -170,7 +170,7 @@ export default function ClientPortalShell({ onBackToLanding }) {
         title: isFr ? 'PRINCIPAL' : 'MAIN',
         items: [
           { id: 'home', label: isFr ? 'Tableau de bord' : 'Overview', icon: BarChart3, permission: 'view_dashboard' },
-          { id: 'quick-test', label: isFr ? 'Test Rapide IA' : 'Quick AI Test', icon: Zap, permission: 'use_quick_test' },
+          { id: 'quick-test', label: isFr ? 'Studio & Analyse IA' : 'AI Analysis Studio', icon: Zap, permissionsAny: ['upload_analyze_files', 'use_quick_test'] },
         ],
       },
       {
@@ -200,7 +200,12 @@ export default function ClientPortalShell({ onBackToLanding }) {
     () => navGroups
       .map((group) => ({
         ...group,
-        items: group.items.filter((item) => !item.permission || member?.permissions?.[item.permission]),
+        items: group.items.filter((item) => {
+          if (item.permissionsAny) {
+            return item.permissionsAny.some((perm) => member?.permissions?.[perm]);
+          }
+          return !item.permission || member?.permissions?.[item.permission];
+        }),
       }))
       .filter((group) => group.items.length > 0),
     [navGroups, member?.permissions]
@@ -236,6 +241,19 @@ export default function ClientPortalShell({ onBackToLanding }) {
     setSearchOpen(false);
     setSearchQuery('');
   };
+
+  useEffect(() => {
+    const onNavigateTab = (event) => {
+      const tabId = event.detail?.tab;
+      if (tabId && flatNavItems.some((item) => item.id === tabId)) {
+        setActiveTab(tabId);
+        setSearchOpen(false);
+        setSearchQuery('');
+      }
+    };
+    window.addEventListener('oak:client_navigate_tab', onNavigateTab);
+    return () => window.removeEventListener('oak:client_navigate_tab', onNavigateTab);
+  }, [flatNavItems]);
 
   useEffect(() => {
     const target = searchParams.get('open');
@@ -499,6 +517,52 @@ export default function ClientPortalShell({ onBackToLanding }) {
 
         {/* Main Workspace Canvas */}
         <main className="flex-1 p-6 sm:p-8 overflow-y-auto">
+          {org?.is_read_only && (
+            <div role="alert" className="max-w-7xl mx-auto mb-4 p-4 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="space-y-0.5 text-red-800 dark:text-red-200">
+                <p className="font-extrabold">
+                  {isFr
+                    ? 'Période expirée — Mode lecture seule activé'
+                    : 'Period expired — Read-only mode enabled'}
+                </p>
+                <p>
+                  {isFr
+                    ? 'Toutes les ressources actives (nouvelles analyses, clés API, créations et invitations) sont bloquées. Votre historique et vos exports restent consultables.'
+                    : 'Active resources (new analyses, API keys, apps, and invitations) are locked. Your history and exports remain readable.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateTo('subscription')}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold shrink-0"
+              >
+                {isFr ? 'Réactiver / Choisir un plan' : 'Reactivate / Choose plan'}
+              </button>
+            </div>
+          )}
+          {!org?.is_read_only && org?.days_remaining !== null && org?.days_remaining !== undefined && org.days_remaining > 0 && org.days_remaining <= 7 && (
+            <div role="status" className="max-w-7xl mx-auto mb-4 p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="text-amber-900 dark:text-amber-200">
+                <span className="font-extrabold">
+                  {isFr
+                    ? `Votre période arrive à expiration dans ${org.days_remaining} jour(s).`
+                    : `Your period expires in ${org.days_remaining} day(s).`}
+                </span>{' '}
+                <span>
+                  {isFr
+                    ? 'À l’échéance, les ressources seront bloquées et l’espace passera en lecture seule.'
+                    : 'Once expired, active resources will be locked and your workspace will become read-only.'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateTo('subscription')}
+                className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold shrink-0"
+              >
+                {isFr ? 'Prolonger maintenant' : 'Extend now'}
+              </button>
+            </div>
+          )}
           {paymentNotice && (
             <div className="max-w-7xl mx-auto mb-4 p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-700 dark:text-indigo-300 flex items-center justify-between gap-3">
               <span>{paymentNotice}</span>

@@ -218,8 +218,8 @@ export default function ClientOverview({ onNavigateTab }) {
                 ? 'Volume illimité actif'
                 : 'Unlimited volume active'
               : isFr
-              ? `${quotaPct}% du quota mensuel utilisé`
-              : `${quotaPct}% of monthly quota used`
+              ? `${quotaPct}% du quota · ${org?.max_requests_per_day > 0 ? `${org?.requests_today ?? 0}/${org.max_requests_per_day} ajd` : ''} ${org?.max_requests_per_week > 0 ? `· ${org?.requests_this_week ?? 0}/${org.max_requests_per_week} sem` : ''}`.trim()
+              : `${quotaPct}% used · ${org?.max_requests_per_day > 0 ? `${org?.requests_today ?? 0}/${org.max_requests_per_day} today` : ''} ${org?.max_requests_per_week > 0 ? `· ${org?.requests_this_week ?? 0}/${org.max_requests_per_week} wk` : ''}`.trim()
           }
           icon={TrendingUp}
           accent="indigo"

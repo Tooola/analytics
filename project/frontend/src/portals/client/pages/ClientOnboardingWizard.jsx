@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { formatMoney } from '../../../shared/utils/currency';
+import OneTimeConfigurator, { DEFAULT_ONETIME_CONFIG } from '../../../shared/components/OneTimeConfigurator';
 import { clientApi } from '../clientApi';
 import { useClientAuth } from '../ClientAuthContext';
 
@@ -45,11 +46,20 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
   const [step, setStep] = useState(4);
   const [org, setOrg] = useState(null);
   const [plans, setPlans] = useState([]);
+  const [oneTimeSettings, setOneTimeSettings] = useState({ enabled: true, duration_presets: [7, 14, 30, 60, 90] });
   const [paymentMethods, setPaymentMethods] = useState([]);
   const [exchangeRateMeta, setExchangeRateMeta] = useState(null);
 
   const [selectedSlug, setSelectedSlug] = useState('free');
   const [billingCycle, setBillingCycle] = useState('monthly');
+  const [oneTimeConfig, setOneTimeConfig] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('oak_intended_onetime_config');
+      return saved ? { ...DEFAULT_ONETIME_CONFIG, ...JSON.parse(saved) } : DEFAULT_ONETIME_CONFIG;
+    } catch {
+      return DEFAULT_ONETIME_CONFIG;
+    }
+  });
   const [checkout, setCheckout] = useState(null);
 
   const [selectedProvider, setSelectedProvider] = useState('sandbox');
@@ -67,6 +77,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
         onboardingLoaded.current = true;
         setOrg(data.org);
         setPlans(data.plans || []);
+        if (data.one_time_settings) setOneTimeSettings(data.one_time_settings);
         setPaymentMethods(data.payment_methods || []);
         setExchangeRateMeta({
           source: data.exchange_rate_source,
@@ -74,8 +85,15 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
         });
         setMomoPhone(data.org?.phone || '');
 
-        const intended = data.org?.intended_plan_slug;
-        const intendedCycle = data.org?.intended_billing_cycle || 'monthly';
+        let intended = data.org?.intended_plan_slug;
+        let intendedCycle = data.org?.intended_billing_cycle;
+        try {
+          if (!intended) intended = sessionStorage.getItem('oak_intended_plan') || '';
+          if (!intendedCycle) intendedCycle = sessionStorage.getItem('oak_intended_cycle') || 'monthly';
+        } catch {
+          /* ignore */
+        }
+        intendedCycle = intendedCycle || 'monthly';
         setBillingCycle(intendedCycle);
         setStep(data.org?.onboarding_step >= 5 ? 5 : 4);
 
@@ -83,7 +101,10 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
           setSelectedSlug(intended);
           const plan = data.plans.find((p) => p.slug === intended);
           if (plan && !plan.is_free) {
-            const price = intendedCycle === 'yearly' ? plan.yearly_price * 12 : plan.monthly_price;
+            const price =
+              intendedCycle === 'yearly'
+                ? plan.yearly_price * 12
+                : (intendedCycle === 'one_time' ? (plan.one_time_price || plan.monthly_price) : plan.monthly_price);
             setCheckout({
               plan,
               billing_cycle: intendedCycle,
@@ -91,7 +112,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
               total_usd:
                 intendedCycle === 'yearly'
                   ? plan.yearly_price_usd * 12
-                  : plan.monthly_price_usd,
+                  : (intendedCycle === 'one_time' ? (plan.one_time_price_usd || plan.monthly_price_usd) : plan.monthly_price_usd),
               currency: plan.currency,
               symbol: plan.currency_symbol,
               decimals: plan.currency_decimals,
@@ -181,16 +202,22 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
 
   const activePlan = plans.find((p) => p.slug === selectedSlug) || plans[0];
 
-  const handlePlanContinue = async () => {
-    if (!activePlan) return;
+  const handlePlanContinue = async (overrideSlug = null, overrideConfig = null) => {
+    const chosenSlug = overrideSlug || activePlan?.slug;
+    const chosenPlan = plans.find((p) => p.slug === chosenSlug) || activePlan;
+    if (!chosenPlan) return;
+    if (overrideSlug) setSelectedSlug(overrideSlug);
+    const activeOtConfig = overrideConfig || oneTimeConfig;
     setError('');
     setSubmitting(true);
     try {
-      const res = await clientApi.selectPlan(activePlan.slug, billingCycle);
+      const extraPayload = billingCycle === 'one_time' ? activeOtConfig : {};
+      const res = await clientApi.selectPlan(chosenPlan.slug, billingCycle, extraPayload);
       applyAuthData(res);
       if (res.completed) {
         sessionStorage.removeItem('oak_intended_plan');
         sessionStorage.removeItem('oak_intended_cycle');
+        sessionStorage.removeItem('oak_intended_onetime_config');
         onCompleted?.();
       } else {
         setCheckout(res.checkout);
@@ -217,12 +244,14 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
         phone: momoPhone.trim() || org?.phone || null,
         return_url: `${window.location.origin}/app/onboarding?payment=${selectedProvider}`,
         cancel_url: `${window.location.origin}/app/onboarding?payment=cancelled`,
+        ...(billingCycle === 'one_time' ? oneTimeConfig : {}),
       });
       if (res.completed) {
         applyAuthData(res);
         sessionStorage.removeItem('oak_pending_onboarding_payment');
         sessionStorage.removeItem('oak_intended_plan');
         sessionStorage.removeItem('oak_intended_cycle');
+        sessionStorage.removeItem('oak_intended_onetime_config');
         onCompleted?.();
       } else if (res.checkout_url) {
         if (res.provider_ref) {
@@ -409,7 +438,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
               )}
 
               {/* Billing Cycle Toggle */}
-              <div className="pt-2 inline-flex p-1 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
+              <div className="pt-2 inline-flex flex-wrap justify-center p-1 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm gap-1">
                 <button
                   type="button"
                   onClick={() => setBillingCycle('monthly')}
@@ -435,9 +464,55 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                     -17%
                   </span>
                 </button>
+                {oneTimeSettings?.enabled !== false && plans.some((p) => p.one_time_enabled && !p.is_free && !p.is_custom) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBillingCycle('one_time');
+                      if (activePlan?.is_free) {
+                        const firstPaid = plans.find((p) => p.one_time_enabled && !p.is_free);
+                        if (firstPaid) setSelectedSlug(firstPaid.slug);
+                      }
+                    }}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                      billingCycle === 'one_time'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <span>{language === 'en' ? 'One-Time Pass' : 'Paiement Unique'}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-extrabold">
+                      {language === 'en' ? 'Promo' : 'Remise'}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
 
+            {billingCycle === 'one_time' ? (
+              <OneTimeConfigurator
+                plans={plans}
+                language={language}
+                selectedPlanSlug={selectedSlug}
+                onSelectPlanSlug={setSelectedSlug}
+                config={oneTimeConfig}
+                onChangeConfig={setOneTimeConfig}
+                fetchQuote={clientApi.getPublicOneTimeQuote}
+                durationPresets={oneTimeSettings?.duration_presets}
+                badgeText={language === 'en' ? oneTimeSettings?.badge_text_en : oneTimeSettings?.badge_text_fr}
+                submitting={submitting}
+                submitLabel={
+                  language === 'en'
+                    ? 'Continue with this One-Time Pass'
+                    : 'Continuer avec ce Paiement Unique'
+                }
+                onSubmit={(slug, cfg) => {
+                  setOneTimeConfig(cfg);
+                  handlePlanContinue(slug, cfg);
+                }}
+              />
+            ) : (
+            <>
             {/* Dynamic Plans Grid (silently pre-selected, no visible "Choix mémorisé" badge) */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {plans.map((p) => {
@@ -534,7 +609,7 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
             <div className="flex items-center justify-center">
               <button
                 type="button"
-                onClick={handlePlanContinue}
+                onClick={() => handlePlanContinue()}
                 disabled={submitting || !activePlan}
                 className="px-8 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-bold text-sm shadow-xl shadow-indigo-600/25 flex items-center gap-2 transition-all hover:scale-[1.01]"
               >
@@ -554,6 +629,8 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                 )}
               </button>
             </div>
+            </>
+            )}
           </div>
         )}
 
@@ -576,7 +653,11 @@ export default function ClientOnboardingWizard({ onCompleted, onBackToLanding })
                     <p className="text-xs text-slate-500">{t('onboarding.summary_plan', 'Forfait sélectionné')}</p>
                     <p className="text-sm font-extrabold text-slate-900 dark:text-white">
                       {language === 'en' ? checkout.plan?.name_en : checkout.plan?.name_fr} (
-                      {checkout.billing_cycle === 'yearly' ? t('register.yearly', 'Annuel') : t('register.monthly', 'Mensuel')})
+                      {checkout.billing_cycle === 'yearly'
+                        ? t('register.yearly', 'Annuel')
+                        : checkout.billing_cycle === 'one_time'
+                        ? (language === 'en' ? `One-Time Pass · ${checkout.duration_days || 30}d` : `Paiement Unique · ${checkout.duration_days || 30}j`)
+                        : t('register.monthly', 'Mensuel')})
                     </p>
                     <p className="text-[11px] text-slate-400">
                       {org?.name} • {checkout.plan?.max_requests} {t('onboarding.feat_requests', 'analyses / mois')}

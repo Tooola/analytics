@@ -21,7 +21,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import require_active_client
+from app.api.dependencies import require_active_client, require_writable_client
 from app.api.routes.client_auth import hash_invitation_token, serialize_client_session
 from app.api.routes.public import serialize_plan
 from app.core.config import settings
@@ -55,6 +55,12 @@ from app.services.payments_service import (
 from app.services.payment_entitlements import activate_paid_addon
 from app.services.notifications_service import notify_payment_transition
 from app.services.platform_config import get_bool, get_int
+from app.services.onetime_pricing import (
+    apply_onetime_entitlement_to_org,
+    compute_onetime_quote_for_org,
+    get_onetime_settings,
+    normalize_billing_cycle,
+)
 from app.services.client_sessions import session_to_dict
 from app.services.audit_service import record_org_audit
 from app.services.app_access import (
@@ -65,6 +71,7 @@ from app.services.app_access import (
     set_member_app_access,
     validate_org_app_ids,
 )
+from app.services.export.export_quota import get_run_export_state
 from app.services.integration_guide_service import (
     build_application_integration_guide,
     resolve_api_base_url,
@@ -73,6 +80,7 @@ from app.services.quota_service import (
     DEFAULT_ROLE_PERMISSIONS,
     get_effective_limits,
     has_org_permission,
+    is_org_read_only,
     seed_default_role_permissions,
 )
 
@@ -157,7 +165,7 @@ def list_org_apps(
 def create_org_app(
     body: CreateAppRequest,
     request: Request,
-    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    deps: tuple[OrgMember, Organization] = Depends(require_writable_client),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     member, org = deps
@@ -235,7 +243,7 @@ def create_org_app(
 def rotate_org_app_key(
     app_id: str,
     request: Request,
-    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    deps: tuple[OrgMember, Organization] = Depends(require_writable_client),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     member, org = deps
@@ -305,7 +313,7 @@ def get_org_app_integration_guide(
 def delete_org_app(
     app_id: str,
     request: Request,
-    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    deps: tuple[OrgMember, Organization] = Depends(require_writable_client),
     db: Session = Depends(get_db),
 ) -> dict[str, bool]:
     member, org = deps
@@ -335,7 +343,7 @@ def delete_org_app(
 def restore_org_app(
     app_id: str,
     request: Request,
-    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    deps: tuple[OrgMember, Organization] = Depends(require_writable_client),
     db: Session = Depends(get_db),
 ) -> dict[str, bool]:
     member, org = deps
@@ -429,6 +437,7 @@ def get_org_history_detail(
         "status": run.status.value if hasattr(run.status, "value") else str(run.status),
         "results": json.loads(run.result) if run.result else None,
         "ai_interpretation": run.ai_interpretation,
+        "export_state": get_run_export_state(db, org.id, run),
         "insights": [
             {
                 "id": i.id,
@@ -662,7 +671,7 @@ def get_org_team(
 def invite_team_member(
     body: InviteMemberRequest,
     request: Request,
-    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    deps: tuple[OrgMember, Organization] = Depends(require_writable_client),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     member, org = deps
@@ -807,7 +816,7 @@ def update_team_member(
     target_member_id: str,
     body: UpdateMemberRequest,
     request: Request,
-    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    deps: tuple[OrgMember, Organization] = Depends(require_writable_client),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     member, org = deps
@@ -882,7 +891,7 @@ def send_integration_guide_to_member(
     target_member_id: str,
     body: SendIntegrationGuideRequest,
     request: Request,
-    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    deps: tuple[OrgMember, Organization] = Depends(require_writable_client),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Email the integration guide for a member's assigned applications."""
@@ -923,7 +932,7 @@ def send_integration_guide_to_invitation(
     inv_id: str,
     body: SendIntegrationGuideRequest,
     request: Request,
-    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    deps: tuple[OrgMember, Organization] = Depends(require_writable_client),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Email the integration guide for a pending invitation's assigned applications."""
@@ -1166,6 +1175,8 @@ def revoke_client_session(
 _PERMISSION_CATALOG: list[dict[str, str]] = [
     {"key": "view_dashboard", "fr": "Voir le tableau de bord", "en": "View overview"},
     {"key": "use_quick_test", "fr": "Lancer des Tests Rapides", "en": "Run Quick Tests"},
+    {"key": "upload_analyze_files", "fr": "Importer & analyser des fichiers bruts", "en": "Upload & analyze raw files"},
+    {"key": "export_presentation", "fr": "Exporter les présentations (PDF / PPTX)", "en": "Export presentations (PDF / PPTX)"},
     {"key": "view_history", "fr": "Consulter l'historique", "en": "View history"},
     {"key": "create_apps", "fr": "Créer / supprimer des Apps", "en": "Create / delete Apps"},
     {"key": "view_api_keys", "fr": "Voir les clés API", "en": "View API keys"},
@@ -1211,7 +1222,7 @@ def get_org_rbac_matrix(
 def update_org_rbac_matrix(
     body: RoleMatrixUpdateRequest,
     request: Request,
-    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    deps: tuple[OrgMember, Organization] = Depends(require_writable_client),
     db: Session = Depends(get_db),
 ) -> dict[str, bool]:
     member, org = deps
@@ -1263,15 +1274,38 @@ def update_org_rbac_matrix(
 # 5. Subscription, Add-ons & Live Payments (PayPal / PawaPay / Sandbox)
 # ---------------------------------------------------------------------------
 
-def _apply_plan_change(db: Session, org: Organization, plan: Plan, cycle: str) -> None:
+def _apply_plan_change(
+    db: Session,
+    org: Organization,
+    plan: Plan,
+    cycle: str,
+    payment: Payment | None = None,
+) -> None:
+    if cycle == "one_time":
+        allocation: dict[str, Any] | None = None
+        if payment and payment.metadata_json:
+            try:
+                parsed = json.loads(payment.metadata_json)
+                if isinstance(parsed, dict) and isinstance(parsed.get("one_time_allocation"), dict):
+                    allocation = parsed["one_time_allocation"]
+            except (TypeError, ValueError):
+                allocation = None
+        apply_onetime_entitlement_to_org(db, org, plan, allocation)
+        db.commit()
+        db.refresh(org)
+        return
+
     now = datetime.now(timezone.utc)
     org.plan_id = plan.id
     org.billing_cycle = cycle
     org.status = OrgStatus.trial if plan.is_free else OrgStatus.active
     org.max_requests = plan.max_requests
+    org.max_requests_per_day = plan.max_requests_per_day
+    org.max_requests_per_week = plan.max_requests_per_week
     org.max_apps = plan.max_apps
     org.max_members = plan.max_members
     org.history_days = plan.history_days
+    org.expiry_warning_sent_at = None
     org.sub_valid_until = now + timedelta(days=365 if cycle == "yearly" else 30)
     org.scheduled_plan_slug = None
     org.scheduled_cycle = None
@@ -1313,6 +1347,7 @@ def get_org_subscription(
         **serialize_client_session(db, member, org),
         "plans": [serialize_plan(db, p, org.currency) for p in plans],
         "payment_methods": get_enabled_payment_methods(db),
+        "one_time_settings": get_onetime_settings(db),
         "payments": [
             {
                 "id": p.id,
@@ -1332,6 +1367,42 @@ def get_org_subscription(
     }
 
 
+class OneTimeQuoteRequest(BaseModel):
+    plan_slug: str = Field(..., min_length=1, max_length=50)
+    duration_days: int | None = Field(default=None, ge=1, le=365)
+    extra_requests: int = Field(default=0, ge=0, le=500_000)
+    extra_apps: int = Field(default=0, ge=0, le=500)
+    extra_members: int = Field(default=0, ge=0, le=500)
+    extra_history_days: int = Field(default=0, ge=0, le=3650)
+
+
+@router.post("/subscription/onetime-quote")
+def get_client_onetime_quote(
+    body: OneTimeQuoteRequest,
+    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    member, org = deps
+    _require_perm(db, member, org, "view_billing")
+    plan = (
+        db.query(Plan)
+        .filter(Plan.slug == body.plan_slug.strip().lower(), Plan.is_active == True, Plan.is_custom == False)  # noqa: E712
+        .first()
+    )
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan introuvable.")
+    return compute_onetime_quote_for_org(
+        db,
+        org,
+        plan,
+        duration_days=body.duration_days,
+        extra_requests=body.extra_requests,
+        extra_apps=body.extra_apps,
+        extra_members=body.extra_members,
+        extra_history_days=body.extra_history_days,
+    )
+
+
 class ChangePlanRequest(BaseModel):
     plan_slug: str
     billing_cycle: str = "monthly"
@@ -1339,6 +1410,11 @@ class ChangePlanRequest(BaseModel):
     phone: str | None = None
     return_url: str | None = Field(default=None, max_length=500)
     cancel_url: str | None = Field(default=None, max_length=500)
+    duration_days: int | None = Field(default=None, ge=1, le=365)
+    extra_requests: int = Field(default=0, ge=0, le=500_000)
+    extra_apps: int = Field(default=0, ge=0, le=500)
+    extra_members: int = Field(default=0, ge=0, le=500)
+    extra_history_days: int = Field(default=0, ge=0, le=3650)
 
 
 @router.post("/subscription/change")
@@ -1350,7 +1426,7 @@ def change_org_plan(
 ) -> dict[str, Any]:
     member, org = deps
     _require_perm(db, member, org, "change_plan")
-    cycle = "yearly" if body.billing_cycle == "yearly" else "monthly"
+    cycle = normalize_billing_cycle(body.billing_cycle)
     plan = (
         db.query(Plan)
         .filter(Plan.slug == body.plan_slug.strip().lower(), Plan.is_active == True, Plan.is_custom == False)  # noqa: E712
@@ -1364,7 +1440,7 @@ def change_org_plan(
     valid_until = org.sub_valid_until
     if valid_until and valid_until.tzinfo is None:
         valid_until = valid_until.replace(tzinfo=timezone.utc)
-    if is_downgrade and valid_until and valid_until > datetime.now(timezone.utc):
+    if is_downgrade and cycle != "one_time" and valid_until and valid_until > datetime.now(timezone.utc) and not is_org_read_only(org):
         org.scheduled_plan_slug = plan.slug
         org.scheduled_cycle = "monthly" if plan.is_free else cycle
         org.scheduled_at = valid_until
@@ -1395,8 +1471,46 @@ def change_org_plan(
         return {"completed": True, "checkout_url": None, **serialize_client_session(db, member, org)}
 
     provider = body.provider.strip().lower()
-    unit_usd = plan.yearly_price_usd * 12 if cycle == "yearly" else plan.monthly_price_usd
-    converted = convert_usd_amount(db, unit_usd, org.currency)
+    one_time_allocation: dict[str, Any] | None = None
+    if cycle == "one_time":
+        quote = compute_onetime_quote_for_org(
+            db,
+            org,
+            plan,
+            duration_days=body.duration_days,
+            extra_requests=body.extra_requests,
+            extra_apps=body.extra_apps,
+            extra_members=body.extra_members,
+            extra_history_days=body.extra_history_days,
+        )
+        if quote.get("action_blocked"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "Votre Pass actuel couvre déjà cette durée. "
+                    "Sélectionnez une durée supérieure pour prolonger votre Pass, ou choisissez un autre forfait."
+                ),
+            )
+        converted = {
+            "amount": quote["net_amount"],
+            "currency": quote["currency"],
+            "amount_usd": quote["net_usd"],
+            "rate_from_usd": quote.get("rate_from_usd"),
+            "effective_rate_from_usd": quote.get("effective_rate_from_usd"),
+            "fx_buffer_percent": quote.get("fx_buffer_percent"),
+        }
+        one_time_allocation = {
+            "duration_days": quote["target_duration_days"],
+            "target_duration_days": quote["target_duration_days"],
+            "added_days": quote["billable_days"],
+            "is_extension": quote["is_active_pass_plan"],
+            "allocated_limits": quote["allocated_limits"],
+            "extras": quote["extras"],
+            "discount_percent": quote["discount_percent"],
+        }
+    else:
+        unit_usd = plan.yearly_price_usd * 12 if cycle == "yearly" else plan.monthly_price_usd
+        converted = convert_usd_amount(db, unit_usd, org.currency)
     now = datetime.now(timezone.utc)
 
     if provider == "sandbox":
@@ -1412,11 +1526,14 @@ def change_org_plan(
             billing_cycle=cycle,
             plan_slug=plan.slug,
             payment_type="subscription",
+            metadata_json=json.dumps(
+                {"one_time_allocation": one_time_allocation}
+            ) if one_time_allocation else None,
             status="succeeded",
             completed_at=now,
         )
         db.add(payment)
-        _apply_plan_change(db, org, plan, cycle)
+        _apply_plan_change(db, org, plan, cycle, payment)
         record_org_audit(
             db, org=org, actor=member, request=request,
             action="subscription.plan_changed", resource_type="subscription", resource_id=payment.id,
@@ -1481,6 +1598,7 @@ def change_org_plan(
                 "rate_from_usd": converted.get("rate_from_usd"),
                 "effective_rate_from_usd": converted.get("effective_rate_from_usd"),
                 "fx_buffer_percent": converted.get("fx_buffer_percent"),
+                **({"one_time_allocation": one_time_allocation} if one_time_allocation else {}),
             }
         ),
         status="pending",
@@ -1575,6 +1693,7 @@ def get_org_addons(
                 "id": act.id,
                 "feature": act.feature,
                 "quantity": act.quantity,
+                "used_quantity": int(act.used_quantity or 0),
                 "label_fr": addon_labels[act.feature].label_fr if act.feature in addon_labels else None,
                 "label_en": addon_labels[act.feature].label_en if act.feature in addon_labels else None,
                 "valid_until": act.valid_until.isoformat(),
@@ -1585,9 +1704,16 @@ def get_org_addons(
     }
 
 
-class PurchaseAddonRequest(BaseModel):
+class AddonPurchaseItem(BaseModel):
     feature: str
     packs: int = Field(default=1, ge=1, le=50)
+
+
+class PurchaseAddonRequest(BaseModel):
+    feature: str | None = None
+    packs: int = Field(default=1, ge=1, le=50)
+    items: list[AddonPurchaseItem] | None = None
+    validity_days: int = Field(default=30, ge=7, le=365)
     provider: str = "pawapay"
     phone: str | None = Field(default=None, max_length=40)
     return_url: str | None = Field(default=None, max_length=500)
@@ -1609,28 +1735,53 @@ def purchase_org_addon(
 ) -> dict[str, Any]:
     member, org = deps
     _require_perm(db, member, org, "buy_addons")
-    item = (
-        db.query(AddonCatalog)
-        .filter(AddonCatalog.feature == body.feature, AddonCatalog.is_active == True)  # noqa: E712
-        .first()
-    )
-    if not item:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Add-on introuvable.")
-    if item.available_plans_json:
-        try:
-            eligible_plans = json.loads(item.available_plans_json)
-        except (TypeError, ValueError):
-            eligible_plans = []
-        current_plan = org.plan.slug if org.plan else "free"
-        if eligible_plans and current_plan not in eligible_plans:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Cet add-on n'est pas disponible avec votre forfait actuel.",
-            )
+
+    requested_items: list[AddonPurchaseItem] = []
+    if body.items:
+        requested_items = [x for x in body.items if x.packs > 0]
+    elif body.feature:
+        requested_items = [AddonPurchaseItem(feature=body.feature, packs=body.packs)]
+    if not requested_items:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Aucun add-on sélectionné.")
+
+    current_plan = org.plan.slug if org.plan else "free"
+    resolved_items: list[dict[str, Any]] = []
+    total_usd = 0.0
+    validity_factor = max(1, int(body.validity_days)) / 30.0
+
+    for req_item in requested_items:
+        item = (
+            db.query(AddonCatalog)
+            .filter(AddonCatalog.feature == req_item.feature, AddonCatalog.is_active == True)  # noqa: E712
+            .first()
+        )
+        if not item:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Add-on introuvable ({req_item.feature}).")
+        if item.available_plans_json:
+            try:
+                eligible_plans = json.loads(item.available_plans_json)
+            except (TypeError, ValueError):
+                eligible_plans = []
+            if eligible_plans and current_plan not in eligible_plans:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Cet add-on n'est pas disponible avec votre forfait actuel.",
+                )
+        line_usd = float(item.default_price_usd) * req_item.packs * validity_factor
+        total_usd += line_usd
+        resolved_items.append(
+            {
+                "feature": item.feature,
+                "label_fr": item.label_fr,
+                "label_en": item.label_en,
+                "packs": req_item.packs,
+                "quantity": item.unit_quantity * req_item.packs,
+                "unit_price_usd": float(item.default_price_usd),
+            }
+        )
 
     provider = body.provider.strip().lower()
-    total_usd = float(item.default_price_usd) * body.packs
-    conv = convert_usd_amount(db, total_usd, org.currency)
+    conv = convert_usd_amount(db, round(max(0.01, total_usd), 2), org.currency)
     now = datetime.now(timezone.utc)
     if provider == "sandbox":
         if not get_bool(db, "payment", "sandbox_checkout_enabled", False):
@@ -1681,6 +1832,11 @@ def purchase_org_addon(
             default_path="/app?payment=pawapay",
             db=db,
         )
+        desc = (
+            f"Add-ons ({len(resolved_items)})"
+            if len(resolved_items) > 1
+            else f"Add-on {(resolved_items[0]['label_en'] if payment_language == 'EN' else resolved_items[0]['label_fr'])[:40]}"
+        )
         init = initiate_pawapay_payment(
             db,
             amount=conv["amount"],
@@ -1688,19 +1844,21 @@ def purchase_org_addon(
             phone=phone,
             country_alpha3=_country_alpha3(org.country),
             return_url=resolved_return_url,
-            description=f"Add-on {(item.label_en if payment_language == 'EN' else item.label_fr)[:40]}",
+            description=desc,
             language=payment_language,
         )
         payment_status = "pending"
     else:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Moyen de paiement non reconnu.")
 
+    first_item = resolved_items[0]
     payment_metadata = {
-        "feature": item.feature,
-        "packs": body.packs,
-        "quantity": item.unit_quantity * body.packs,
-        "unit_price_usd": float(item.default_price_usd),
-        "validity_days": 30,
+        "feature": first_item["feature"],
+        "packs": first_item["packs"],
+        "quantity": first_item["quantity"],
+        "unit_price_usd": first_item["unit_price_usd"],
+        "items": resolved_items,
+        "validity_days": int(body.validity_days),
         "rate_from_usd": conv.get("rate_from_usd"),
         "effective_rate_from_usd": conv.get("effective_rate_from_usd"),
         "fx_buffer_percent": conv.get("fx_buffer_percent"),
@@ -1720,20 +1878,21 @@ def purchase_org_addon(
     )
     db.add(payment)
     db.flush()
+    summary_features = ", ".join(f"{x['feature']} x{x['packs']}" for x in resolved_items)
     if payment_status == "succeeded":
         activate_paid_addon(db, payment, org, now)
         record_org_audit(
             db, org=org, actor=member, request=request,
             action="addon.purchased", resource_type="payment", resource_id=payment.id,
-            summary=f"Add-on {item.feature} acheté ({body.packs} pack(s)).",
-            details={"feature": item.feature, "packs": body.packs, "payment_id": payment.id},
+            summary=f"Add-ons achetés ({summary_features}).",
+            details={"items": resolved_items, "validity_days": body.validity_days, "payment_id": payment.id},
         )
     else:
         record_org_audit(
             db, org=org, actor=member, request=request,
             action="addon.payment_started", resource_type="payment", resource_id=payment.id,
-            summary=f"Paiement initié pour l’add-on {item.feature} via {provider}.",
-            details={"feature": item.feature, "packs": body.packs, "provider": provider},
+            summary=f"Paiement initié pour add-ons ({summary_features}) via {provider}.",
+            details={"items": resolved_items, "validity_days": body.validity_days, "provider": provider},
         )
     db.commit()
     if payment_status == "pending":
@@ -1908,7 +2067,7 @@ def capture_client_paypal(
         if payment.payment_type == "subscription" and payment.plan_slug:
             plan = db.query(Plan).filter(Plan.slug == payment.plan_slug).first()
             if plan:
-                _apply_plan_change(db, org, plan, payment.billing_cycle or "monthly")
+                _apply_plan_change(db, org, plan, payment.billing_cycle or "monthly", payment)
         elif payment.payment_type == "addon":
             activate_paid_addon(db, payment, org, payment.completed_at)
     if res["status"] in {"succeeded", "failed"}:
@@ -1946,7 +2105,7 @@ def check_client_payment_status(
             if payment.payment_type == "subscription" and payment.plan_slug:
                 plan = db.query(Plan).filter(Plan.slug == payment.plan_slug).first()
                 if plan:
-                    _apply_plan_change(db, org, plan, payment.billing_cycle or "monthly")
+                    _apply_plan_change(db, org, plan, payment.billing_cycle or "monthly", payment)
             elif payment.payment_type == "addon":
                 activate_paid_addon(db, payment, org, payment.completed_at)
         if res["status"] in {"succeeded", "failed"}:

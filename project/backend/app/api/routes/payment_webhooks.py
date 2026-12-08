@@ -35,6 +35,7 @@ from app.services.payments_service import (
 from app.services.payment_entitlements import activate_paid_addon
 from app.services.notifications_service import notify_payment_transition
 from app.services.platform_config import get_setting
+from app.services.onetime_pricing import apply_onetime_entitlement_to_org
 from app.services.quota_service import seed_default_role_permissions
 
 router = APIRouter(prefix="/payments/webhooks", tags=["payment-webhooks"])
@@ -266,14 +267,29 @@ def _activate_subscription(db: Session, payment: Payment, org: Organization, now
     if not plan:
         return
 
+    if payment.billing_cycle == "one_time":
+        apply_onetime_entitlement_to_org(
+            db,
+            org,
+            plan,
+            metadata.get("one_time_allocation") if isinstance(metadata, dict) else None,
+            now=now,
+        )
+        if is_onboarding:
+            seed_default_role_permissions(db, org.id)
+        return
+
     org.plan_id = plan.id
     org.billing_cycle = payment.billing_cycle or "monthly"
     org.max_requests = plan.max_requests
+    org.max_requests_per_day = plan.max_requests_per_day
+    org.max_requests_per_week = plan.max_requests_per_week
     org.max_apps = plan.max_apps
     org.max_members = plan.max_members
     org.history_days = plan.history_days
     org.status = OrgStatus.active
     org.trial_ends_at = None
+    org.expiry_warning_sent_at = None
     org.sub_valid_until = now + timedelta(
         days=365 if org.billing_cycle == "yearly" else 30
     )

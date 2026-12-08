@@ -28,10 +28,63 @@ export const clientApi = {
   updateProfile: (payload) => http.patch('/api/v1/client/auth/profile', payload),
   quickAnalyze: (payload) => http.post('/api/v1/analyze/quick', payload),
   quickCompare: (payload) => http.post('/api/v1/analyze/quick/compare', payload),
+  parseStudioFile: (formData) => {
+    const token = http.getToken();
+    const base = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
+    return fetch(`${base}/api/v1/client/portal/studio/parse-file`, {
+      method: 'POST',
+      headers: {
+        'Accept-Language': localStorage.getItem('oak_lang') || 'fr',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: formData,
+    }).then(async (res) => {
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const err = new Error(data?.detail || `HTTP ${res.status}`);
+        err.status = res.status;
+        err.data = data;
+        throw err;
+      }
+      return data;
+    });
+  },
+  analyzeStudio: (payload) => http.post('/api/v1/client/portal/studio/analyze', payload),
+  getExportState: (runId) =>
+    http.get(`/api/v1/client/portal/analyses/${encodeURIComponent(runId)}/export-state`),
+  downloadPresentation: async (runId, format = 'pdf_slides', theme = 'indigo', filename = 'presentation', source = 'studio') => {
+    const token = http.getToken();
+    const base = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
+    const url = `${base}/api/v1/client/portal/analyses/${encodeURIComponent(runId)}/export?format=${encodeURIComponent(format)}&theme=${encodeURIComponent(theme)}&source=${encodeURIComponent(source)}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Accept-Language': localStorage.getItem('oak_lang') || 'fr',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      const err = new Error(data?.detail || `HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    const blob = await res.blob();
+    const ext = format === 'pptx' ? 'pptx' : 'pdf';
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = `${filename}.${ext}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(objectUrl);
+  },
 
   getOnboardingState: () => http.get('/api/v1/client/onboarding/state'),
-  selectPlan: (plan_slug, billing_cycle = 'monthly') =>
-    http.post('/api/v1/client/onboarding/select-plan', { plan_slug, billing_cycle }),
+  selectPlan: (plan_slug, billing_cycle = 'monthly', extra = {}) =>
+    http.post('/api/v1/client/onboarding/select-plan', { plan_slug, billing_cycle, ...extra }),
+  getPublicOneTimeQuote: (payload) => http.post('/api/v1/public/onetime-quote', payload),
   completePayment: (payload) =>
     http.post('/api/v1/client/onboarding/complete-payment', payload),
   captureOnboardingPaypal: (orderId) =>
@@ -69,6 +122,7 @@ export const clientApi = {
   getRoleMatrix: () => http.get('/api/v1/client/portal/roles'),
   updateRoleMatrix: (matrix) => http.put('/api/v1/client/portal/roles', { matrix }),
   getSubscription: () => http.get('/api/v1/client/portal/subscription'),
+  getOneTimeQuote: (payload) => http.post('/api/v1/client/portal/subscription/onetime-quote', payload),
   changeSubscription: (payload) => http.post('/api/v1/client/portal/subscription/change', payload),
   cancelScheduledSubscriptionChange: () => http.delete('/api/v1/client/portal/subscription/scheduled-change'),
   getAddons: () => http.get('/api/v1/client/portal/addons'),

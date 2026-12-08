@@ -97,7 +97,9 @@ export default function ClientRegisterWizard({
 
   // Silent invisible memory of Landing choice (no UI notification shown)
   const [intendedPlan] = useState(defaultPlan || '');
-  const [intendedCycle] = useState(defaultCycle === 'yearly' ? 'yearly' : 'monthly');
+  const [intendedCycle] = useState(
+    defaultCycle === 'yearly' ? 'yearly' : defaultCycle === 'one_time' ? 'one_time' : 'monthly'
+  );
 
   const initialStates = useMemo(
     () => State.getStatesOfCountry(initialCountryIso),

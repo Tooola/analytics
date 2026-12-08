@@ -16,7 +16,7 @@ def activate_paid_addon(
     org: Organization,
     now: datetime,
 ) -> bool:
-    """Grant an add-on once, using only the server-created payment metadata."""
+    """Grant one or more add-ons once, using only server-created payment metadata."""
     if payment.payment_type != "addon":
         return False
     try:
@@ -26,26 +26,61 @@ def activate_paid_addon(
     if not isinstance(metadata, dict) or metadata.get("entitlement_applied"):
         return False
 
-    feature = str(metadata.get("feature") or "").strip()
     try:
-        quantity = int(metadata.get("quantity") or 0)
-        unit_price_usd = float(metadata.get("unit_price_usd") or 0)
         validity_days = max(1, int(metadata.get("validity_days") or 30))
     except (TypeError, ValueError):
-        return False
-    if not feature or quantity <= 0 or unit_price_usd < 0:
-        return False
+        validity_days = 30
 
-    db.add(
-        OrgAddon(
-            org_id=org.id,
-            feature=feature,
-            quantity=quantity,
-            unit_price_usd=unit_price_usd,
-            currency=payment.currency,
-            valid_until=now + timedelta(days=validity_days),
+    raw_items = metadata.get("items")
+    added = 0
+    if isinstance(raw_items, list) and raw_items:
+        for entry in raw_items:
+            if not isinstance(entry, dict):
+                continue
+            feature = str(entry.get("feature") or "").strip()
+            try:
+                quantity = int(entry.get("quantity") or 0)
+                unit_price_usd = float(entry.get("unit_price_usd") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not feature or quantity <= 0 or unit_price_usd < 0:
+                continue
+            db.add(
+                OrgAddon(
+                    org_id=org.id,
+                    feature=feature,
+                    quantity=quantity,
+                    used_quantity=0,
+                    unit_price_usd=unit_price_usd,
+                    currency=payment.currency,
+                    valid_until=now + timedelta(days=validity_days),
+                )
+            )
+            added += 1
+    else:
+        feature = str(metadata.get("feature") or "").strip()
+        try:
+            quantity = int(metadata.get("quantity") or 0)
+            unit_price_usd = float(metadata.get("unit_price_usd") or 0)
+        except (TypeError, ValueError):
+            return False
+        if not feature or quantity <= 0 or unit_price_usd < 0:
+            return False
+        db.add(
+            OrgAddon(
+                org_id=org.id,
+                feature=feature,
+                quantity=quantity,
+                used_quantity=0,
+                unit_price_usd=unit_price_usd,
+                currency=payment.currency,
+                valid_until=now + timedelta(days=validity_days),
+            )
         )
-    )
+        added = 1
+
+    if not added:
+        return False
     metadata["entitlement_applied"] = True
     payment.metadata_json = json.dumps(metadata)
     return True

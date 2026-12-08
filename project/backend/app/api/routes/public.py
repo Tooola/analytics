@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
@@ -24,8 +24,14 @@ from app.services.currency_country import (
 )
 from app.services.email_service import send_email
 from app.services.email_templates import render_email
-from app.services.platform_config import get_setting
+from app.services.platform_config import get_bool, get_setting
 from app.services.notifications_service import notify_master_admins
+from app.services.onetime_pricing import (
+    DEFAULT_ONETIME_EXTRA_UNIT_PRICES_USD,
+    _parse_addon_prices,
+    compute_onetime_quote,
+    get_onetime_settings,
+)
 
 router = APIRouter(prefix="/public", tags=["public"])
 logger = get_logger(__name__)
@@ -40,6 +46,13 @@ def serialize_plan(
 ) -> dict[str, Any]:
     monthly = convert_usd_amount(db, plan.monthly_price_usd, target_currency)
     yearly = convert_usd_amount(db, plan.yearly_price_usd, target_currency)
+    global_ot_enabled = get_bool(db, "one_time", "enabled", True)
+    one_time_available = bool(global_ot_enabled and plan.one_time_enabled and not plan.is_free and not plan.is_custom)
+    one_time_quote = (
+        compute_onetime_quote(db, plan, target_currency)
+        if one_time_available
+        else None
+    )
     return {
         "id": plan.id,
         "slug": plan.slug,
@@ -56,10 +69,21 @@ def serialize_plan(
         "currency_symbol": monthly["symbol"],
         "currency_decimals": monthly["decimals"],
         "max_requests": plan.max_requests,
+        "max_requests_per_day": plan.max_requests_per_day,
+        "max_requests_per_week": plan.max_requests_per_week,
         "max_apps": plan.max_apps,
         "max_members": plan.max_members,
         "history_days": plan.history_days,
         "trial_days": plan.trial_days,
+        "one_time_enabled": one_time_available,
+        "one_time_discount_percent": float(plan.one_time_discount_percent or 0.0) if one_time_available else 0.0,
+        "one_time_duration_days": int(plan.one_time_duration_days or 30),
+        "one_time_price": one_time_quote["net_amount"] if one_time_quote else 0.0,
+        "one_time_gross_price": one_time_quote["gross_amount"] if one_time_quote else 0.0,
+        "one_time_savings": one_time_quote["savings_amount"] if one_time_quote else 0.0,
+        "one_time_price_usd": one_time_quote["net_usd"] if one_time_quote else 0.0,
+        "one_time_gross_price_usd": one_time_quote["gross_usd"] if one_time_quote else 0.0,
+        "addon_unit_prices_usd": _parse_addon_prices(plan) if one_time_available else dict(DEFAULT_ONETIME_EXTRA_UNIT_PRICES_USD),
         "ai_enabled": plan.ai_enabled,
         "ai_priority": plan.ai_priority,
         "support_level": plan.support_level,
@@ -68,6 +92,49 @@ def serialize_plan(
         "is_featured": plan.is_featured,
         "display_order": plan.display_order,
     }
+
+
+class PublicOneTimeQuoteRequest(BaseModel):
+    plan_slug: str = Field(..., min_length=1, max_length=50)
+    currency: str | None = Field(default=None, max_length=10)
+    country: str | None = Field(default=None, max_length=10)
+    duration_days: int | None = Field(default=None, ge=1, le=365)
+    extra_requests: int = Field(default=0, ge=0, le=500_000)
+    extra_apps: int = Field(default=0, ge=0, le=500)
+    extra_members: int = Field(default=0, ge=0, le=500)
+    extra_history_days: int = Field(default=0, ge=0, le=3650)
+
+
+@router.post("/onetime-quote")
+def get_public_onetime_quote(
+    body: PublicOneTimeQuoteRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    plan = (
+        db.query(Plan)
+        .filter(
+            Plan.slug == body.plan_slug.strip().lower(),
+            Plan.is_active == True,  # noqa: E712
+            Plan.is_public == True,  # noqa: E712
+            Plan.is_custom == False,  # noqa: E712
+        )
+        .first()
+    )
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan introuvable.")
+    target_currency = (body.currency or "").strip().upper()
+    if not target_currency:
+        target_currency = resolve_currency_for_country(db, body.country or "US", None)
+    return compute_onetime_quote(
+        db,
+        plan,
+        target_currency,
+        duration_days=body.duration_days,
+        extra_requests=body.extra_requests,
+        extra_apps=body.extra_apps,
+        extra_members=body.extra_members,
+        extra_history_days=body.extra_history_days,
+    )
 
 
 @router.get("/currencies")
@@ -136,6 +203,7 @@ def get_public_plans(
         "exchange_rate_as_of": target_rate.rate_as_of.isoformat() if target_rate and target_rate.rate_as_of else None,
         "plans": [serialize_plan(db, p, target_currency) for p in plans],
         "payment_methods": get_enabled_payment_methods(db),
+        "one_time_settings": get_onetime_settings(db),
     }
 
 

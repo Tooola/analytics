@@ -41,10 +41,19 @@ export default function MasterPlans() {
       monthly_price_usd: p.monthly_price_usd,
       yearly_price_usd: p.yearly_price_usd,
       max_requests: p.max_requests,
+      max_requests_per_day: p.max_requests_per_day ?? -1,
+      max_requests_per_week: p.max_requests_per_week ?? -1,
       max_apps: p.max_apps,
       max_members: p.max_members,
       history_days: p.history_days,
       trial_days: p.trial_days,
+      one_time_enabled: Boolean(p.one_time_enabled),
+      one_time_discount_percent: p.one_time_discount_percent ?? 25,
+      one_time_duration_days: p.one_time_duration_days ?? 30,
+      addon_extraRequests: p.addon_prices?.extraRequests ?? 4,
+      addon_extraApps: p.addon_prices?.extraApps ?? 5,
+      addon_extraMembers: p.addon_prices?.extraMembers ?? 5,
+      addon_extendedHistory: p.addon_prices?.extendedHistory ?? 8,
       ai_enabled: p.ai_enabled,
       ai_priority: p.ai_priority,
       support_level: p.support_level,
@@ -70,10 +79,19 @@ export default function MasterPlans() {
       monthly_price_usd: 49,
       yearly_price_usd: 40,
       max_requests: 2000,
+      max_requests_per_day: 120,
+      max_requests_per_week: 600,
       max_apps: 5,
       max_members: 10,
       history_days: 180,
       trial_days: 14,
+      one_time_enabled: true,
+      one_time_discount_percent: 25,
+      one_time_duration_days: 30,
+      addon_extraRequests: 4,
+      addon_extraApps: 5,
+      addon_extraMembers: 5,
+      addon_extendedHistory: 8,
       ai_enabled: true,
       ai_priority: false,
       support_level: 'priority',
@@ -95,10 +113,21 @@ export default function MasterPlans() {
         monthly_price_usd: Number(form.monthly_price_usd),
         yearly_price_usd: Number(form.yearly_price_usd),
         max_requests: Number(form.max_requests),
+        max_requests_per_day: Number(form.max_requests_per_day ?? -1),
+        max_requests_per_week: Number(form.max_requests_per_week ?? -1),
         max_apps: Number(form.max_apps),
         max_members: Number(form.max_members),
         history_days: Number(form.history_days),
         trial_days: Number(form.trial_days),
+        one_time_enabled: Boolean(form.one_time_enabled),
+        one_time_discount_percent: Number(form.one_time_discount_percent ?? 0),
+        one_time_duration_days: Number(form.one_time_duration_days ?? 30),
+        addon_prices: {
+          extraRequests: Number(form.addon_extraRequests ?? 4),
+          extraApps: Number(form.addon_extraApps ?? 5),
+          extraMembers: Number(form.addon_extraMembers ?? 5),
+          extendedHistory: Number(form.addon_extendedHistory ?? 8),
+        },
         display_order: Number(form.display_order),
       };
       if (!creating) {
@@ -258,9 +287,13 @@ export default function MasterPlans() {
 
               <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300 font-mono">
                 <p>Req/mois : <strong>{p.max_requests < 0 ? '∞' : p.max_requests}</strong></p>
+                <p>Cadence : <strong>{p.max_requests_per_day > 0 ? `${p.max_requests_per_day}/j` : '∞/j'} · {p.max_requests_per_week > 0 ? `${p.max_requests_per_week}/sem` : '∞/sem'}</strong></p>
                 <p>Apps max : <strong>{p.max_apps < 0 ? '∞' : p.max_apps}</strong></p>
                 <p>Membres : <strong>{p.max_members < 0 ? '∞' : p.max_members}</strong></p>
                 <p>Historique : <strong>{p.history_days < 0 ? '∞' : `${p.history_days}j`}</strong></p>
+                {p.one_time_enabled && !p.is_free && !p.is_custom && (
+                  <p className="text-emerald-600 dark:text-emerald-400">One-Time : <strong>-{Math.round(p.one_time_discount_percent || 0)}% ({p.one_time_duration_days || 30}j)</strong></p>
+                )}
               </div>
             </div>
 
@@ -357,6 +390,24 @@ export default function MasterPlans() {
                 />
               </div>
               <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">Max / jour (-1 = ∞)</label>
+                <input
+                  type="number"
+                  value={form.max_requests_per_day}
+                  onChange={(e) => setForm({ ...form, max_requests_per_day: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">Max / semaine (-1 = ∞)</label>
+                <input
+                  type="number"
+                  value={form.max_requests_per_week}
+                  onChange={(e) => setForm({ ...form, max_requests_per_week: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
                 <label className="text-[10px] font-bold uppercase text-slate-400">Apps max (-1 = ∞)</label>
                 <input
                   type="number"
@@ -383,6 +434,81 @@ export default function MasterPlans() {
                   className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
                 />
               </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">Remise One-Time (%)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="90"
+                  value={form.one_time_discount_percent}
+                  onChange={(e) => setForm({ ...form, one_time_discount_percent: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400">Durée One-Time défaut (jours)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="365"
+                  value={form.one_time_duration_days}
+                  onChange={(e) => setForm({ ...form, one_time_duration_days: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+                />
+              </div>
+
+              <div className="sm:col-span-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                  Tarifs ressources supplémentaires One-Time (USD / mois de base)
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div>
+                    <label className="text-[10px] text-slate-400">+500 analyses ($)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={form.addon_extraRequests}
+                      onChange={(e) => setForm({ ...form, addon_extraRequests: e.target.value })}
+                      className="w-full mt-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-transparent"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-slate-400">+1 app ($)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={form.addon_extraApps}
+                      onChange={(e) => setForm({ ...form, addon_extraApps: e.target.value })}
+                      className="w-full mt-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-transparent"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-slate-400">+2 membres ($)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={form.addon_extraMembers}
+                      onChange={(e) => setForm({ ...form, addon_extraMembers: e.target.value })}
+                      className="w-full mt-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-transparent"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-slate-400">+90j hist. ($)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={form.addon_extendedHistory}
+                      onChange={(e) => setForm({ ...form, addon_extendedHistory: e.target.value })}
+                      className="w-full mt-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-transparent"
+                    />
+                  </div>
+                </div>
+              </div>
 
               <div className="sm:col-span-2 flex flex-wrap gap-4 pt-2">
                 {[
@@ -390,6 +516,7 @@ export default function MasterPlans() {
                   ['is_public', 'Public (Landing)'],
                   ['is_featured', 'Mis en avant'],
                   ['is_custom', 'VIP / Sur-mesure'],
+                  ['one_time_enabled', 'Activer en Paiement Unique'],
                 ].map(([key, label]) => (
                   <label key={key} className="inline-flex items-center gap-2 font-semibold">
                     <input

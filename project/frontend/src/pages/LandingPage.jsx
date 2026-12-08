@@ -32,6 +32,7 @@ import { useTheme } from '../context/ThemeContext';
 import { api, getApiBase } from '../api/client';
 import { publicApi } from '../portals/public/publicApi';
 import { formatMoney } from '../shared/utils/currency';
+import OneTimeConfigurator, { DEFAULT_ONETIME_CONFIG } from '../shared/components/OneTimeConfigurator';
 
 function autoDetectVisitorCountry() {
   try {
@@ -58,10 +59,13 @@ export default function LandingPage({ onGoToLogin, onGoToRegister }) {
   const { theme, toggleTheme } = useTheme();
 
   const [billingCycle, setBillingCycle] = useState('monthly'); // 'monthly' | 'yearly'
+  const [oneTimePlanSlug, setOneTimePlanSlug] = useState('starter');
+  const [oneTimeConfig, setOneTimeConfig] = useState(DEFAULT_ONETIME_CONFIG);
   const [health, setHealth] = useState(null);
 
   // Dynamic Plans & CMS from backend (country/currency auto-detected silently)
   const [plans, setPlans] = useState([]);
+  const [oneTimeSettings, setOneTimeSettings] = useState({ enabled: true, duration_presets: [7, 14, 30, 60, 90] });
   const [exchangeRateMeta, setExchangeRateMeta] = useState(null);
   const [plansLoading, setPlansLoading] = useState(true);
   const [cmsSections, setCmsSections] = useState({});
@@ -110,6 +114,7 @@ export default function LandingPage({ onGoToLogin, onGoToRegister }) {
       .then((res) => {
         if (active) {
           setPlans(res?.plans || []);
+          if (res?.one_time_settings) setOneTimeSettings(res.one_time_settings);
           setExchangeRateMeta({
             source: res?.exchange_rate_source,
             asOf: res?.exchange_rate_as_of,
@@ -315,10 +320,10 @@ export default function LandingPage({ onGoToLogin, onGoToRegister }) {
                 <Zap className="h-6 w-6" />
               </div>
               <h4 className="text-base font-bold text-slate-900 dark:text-white mt-5">
-                {t('landing.feat_1_title', 'Analyse Instantanée Sans Schéma')}
+                {t('landing.feat_1_title', 'Import Direct Excel, CSV, Word, PDF & JSON')}
               </h4>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed mt-2">
-                {t('landing.feat_1_desc', "Passez n'importe quel tableau JSON brut sans configuration préalable. Notre moteur détecte automatiquement types, valeurs aberrantes et métriques clés.")}
+                {t('landing.feat_1_desc', "Déposez vos fichiers bruts (Excel, CSV, tableaux Word/PDF) ou connectez vos flux JSON : normalisation automatique, calcul statistique et interprétation IA.")}
               </p>
             </div>
 
@@ -354,10 +359,10 @@ export default function LandingPage({ onGoToLogin, onGoToRegister }) {
                 <Sparkles className="h-6 w-6" />
               </div>
               <h4 className="text-base font-bold text-slate-900 dark:text-white mt-5">
-                {t('landing.feat_4_title', 'Synthèse Stratégique Dirigeant')}
+                {t('landing.feat_4_title', 'Synthèse IA & Présentation PDF / PowerPoint')}
               </h4>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed mt-2">
-                {t('landing.feat_4_desc', "Des résumés exécutifs générés en langage clair et percutant, accompagnés d'un plan d'actions ordonné par horizon temporel.")}
+                {t('landing.feat_4_desc', "Obtenez une interprétation claire et téléchargez en un clic un document designé (PDF 16:9 ou PowerPoint .pptx) prêt à présenter à votre direction.")}
               </p>
             </div>
 
@@ -408,15 +413,15 @@ export default function LandingPage({ onGoToLogin, onGoToRegister }) {
               <div className="space-y-3.5 pt-2">
                 <div className="flex items-start space-x-3 text-xs text-slate-200">
                   <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>{t('landing.step_1_text', '1. Centralisez vos données ventes, clients ou finance en quelques secondes.')}</span>
+                  <span>{t('landing.step_1_text', '1. Importez vos fichiers bruts (Excel, CSV, Word, PDF) ou connectez votre API en secondes.')}</span>
                 </div>
                 <div className="flex items-start space-x-3 text-xs text-slate-200">
                   <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>{t('landing.step_2_text', '2. Détectez les véritables causes de variation et les signaux faibles critiques.')}</span>
+                  <span>{t('landing.step_2_text', '2. Le moteur calcule vos statistiques clés, anomalies et causes vérifiées sans hallucination.')}</span>
                 </div>
                 <div className="flex items-start space-x-3 text-xs text-slate-200">
                   <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>{t('landing.step_3_text', '3. Recevez un rapport exécutif bilingue et un plan d’actions priorisé pour vos équipes.')}</span>
+                  <span>{t('landing.step_3_text', '3. Téléchargez un rapport designé (PDF Présentation ou PowerPoint .pptx) prêt pour vos réunions.')}</span>
                 </div>
               </div>
 
@@ -571,6 +576,7 @@ export default function LandingPage({ onGoToLogin, onGoToRegister }) {
                           <Check className={`h-4 w-4 shrink-0 ${featured ? 'text-indigo-600 dark:text-indigo-400' : 'text-emerald-500'}`} />
                           <span>
                             <strong>{p.max_requests < 0 ? '∞' : p.max_requests} {language === 'en' ? 'requests' : 'requêtes'}</strong> / {language === 'en' ? 'mo' : 'mois'}
+                            {p.max_requests_per_day > 0 ? ` (${p.max_requests_per_day}/${language === 'en' ? 'd' : 'j'})` : ''}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
@@ -661,6 +667,36 @@ export default function LandingPage({ onGoToLogin, onGoToRegister }) {
               </button>
             </div>
           </div>
+
+          {/* Dedicated One-Time Pass Section (exact plan resources + remarkable discount + resource scaling) */}
+          {oneTimeSettings?.enabled !== false && plans.some((p) => p.one_time_enabled && !p.is_free && !p.is_custom) && (
+            <div className="mt-12">
+              <OneTimeConfigurator
+                plans={plans}
+                language={language}
+                selectedPlanSlug={oneTimePlanSlug}
+                onSelectPlanSlug={setOneTimePlanSlug}
+                config={oneTimeConfig}
+                onChangeConfig={setOneTimeConfig}
+                fetchQuote={api.getOneTimeQuote}
+                durationPresets={oneTimeSettings?.duration_presets}
+                badgeText={language === 'en' ? oneTimeSettings?.badge_text_en : oneTimeSettings?.badge_text_fr}
+                submitLabel={
+                  language === 'en'
+                    ? 'Start with this One-Time Pass'
+                    : 'Démarrer avec ce Paiement Unique'
+                }
+                onSubmit={(slug, cfg) => {
+                  try {
+                    sessionStorage.setItem('oak_intended_onetime_config', JSON.stringify(cfg));
+                  } catch {
+                    /* ignore */
+                  }
+                  onGoToRegister && onGoToRegister(slug, 'one_time');
+                }}
+              />
+            </div>
+          )}
         </div>
       </section>
 

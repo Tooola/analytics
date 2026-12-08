@@ -9,10 +9,11 @@ from app.api.dependencies import get_application_by_api_key, get_pagination, req
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.ratelimit import limiter
-from app.models import Application, User
+from app.models import Application, Organization, User
 from app.repositories.application_repo import ApplicationRepository
 from app.repositories.dataset_repo import DatasetRepository
 from app.schemas.dataset import DatasetCreate, DatasetRead, DatasetUpdate
+from app.services.quota_service import require_writable_org
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 
@@ -26,6 +27,10 @@ def create_dataset(
     app: Application = Depends(get_application_by_api_key),
 ) -> DatasetRead:
     """Register a new dataset for the authenticated application."""
+    if app.organization_id:
+        org = db.get(Organization, app.organization_id)
+        if org:
+            require_writable_org(db, org)
     dataset_repo = DatasetRepository(db)
     existing = dataset_repo.get_by_slug(app.id, body.slug)
     if existing:
@@ -112,6 +117,10 @@ def update_dataset(
     app: Application = Depends(get_application_by_api_key),
 ) -> DatasetRead:
     """Update a dataset owned by the authenticated application."""
+    if app.organization_id:
+        org = db.get(Organization, app.organization_id)
+        if org:
+            require_writable_org(db, org)
     repo = DatasetRepository(db)
     dataset = repo.get_with_fields(dataset_id)
     if dataset is None or dataset.application_id != app.id:
@@ -128,6 +137,10 @@ def delete_dataset(
     app: Application = Depends(get_application_by_api_key),
 ) -> None:
     """Delete a dataset owned by the authenticated application."""
+    if app.organization_id:
+        org = db.get(Organization, app.organization_id)
+        if org:
+            require_writable_org(db, org)
     repo = DatasetRepository(db)
     dataset = repo.get_with_fields(dataset_id)
     if dataset is None or dataset.application_id != app.id:

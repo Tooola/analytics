@@ -11,7 +11,7 @@ from app.core.database import get_db
 from app.core.security import decode_client_token, decode_dashboard_token
 from app.models import Application, EmailOtp, OrgMember, Organization, OrgSession, OrgStatus, User
 from app.repositories.application_repo import ApplicationRepository
-from app.services.quota_service import process_due_scheduled_plan_change
+from app.services.quota_service import is_org_read_only, require_writable_org, sync_organization_expiration
 
 
 def get_pagination(skip: int = 0, limit: int = 100) -> dict:
@@ -167,7 +167,7 @@ def require_client_member(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Organisation suspendue ou en cours de fermeture. Veuillez contacter ITTIQ.",
         )
-    process_due_scheduled_plan_change(db, org)
+    sync_organization_expiration(db, org)
     return member, org
 
 
@@ -192,6 +192,15 @@ def require_active_client(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Onboarding incomplet. Veuillez choisir un forfait.",
         )
+    return member, org
+
+
+def require_writable_client(
+    deps: tuple[OrgMember, Organization] = Depends(require_active_client),
+    db: Session = Depends(get_db),
+) -> tuple[OrgMember, Organization]:
+    member, org = deps
+    require_writable_org(db, org)
     return member, org
 
 
@@ -232,7 +241,7 @@ def optional_client_member(
         db.commit()
     if org.is_archived or org.is_suspended or org.status == OrgStatus.suspended:
         return None
-    process_due_scheduled_plan_change(db, org)
+    sync_organization_expiration(db, org)
     return member, org
 
 

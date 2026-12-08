@@ -35,6 +35,12 @@ from app.services.payments_service import (
 )
 from app.services.client_sessions import issue_client_session
 from app.services.platform_config import get_bool, get_int, get_setting
+from app.services.onetime_pricing import (
+    apply_onetime_entitlement_to_org,
+    compute_onetime_quote,
+    get_onetime_settings,
+    normalize_billing_cycle,
+)
 from app.services.quota_service import seed_default_role_permissions
 from app.services.notifications_service import notify_payment_transition
 
@@ -43,7 +49,12 @@ router = APIRouter(prefix="/client/onboarding", tags=["client-onboarding"])
 
 class SelectPlanRequest(BaseModel):
     plan_slug: str = Field(..., min_length=1, max_length=50)
-    billing_cycle: str = Field(default="monthly", max_length=15)  # monthly | yearly
+    billing_cycle: str = Field(default="monthly", max_length=15)  # monthly | yearly | one_time
+    duration_days: int | None = Field(default=None, ge=1, le=365)
+    extra_requests: int = Field(default=0, ge=0, le=500_000)
+    extra_apps: int = Field(default=0, ge=0, le=500)
+    extra_members: int = Field(default=0, ge=0, le=500)
+    extra_history_days: int = Field(default=0, ge=0, le=3650)
 
 
 class CompletePaymentRequest(BaseModel):
@@ -53,6 +64,11 @@ class CompletePaymentRequest(BaseModel):
     phone: str | None = Field(default=None, max_length=50)
     return_url: str | None = Field(default=None, max_length=500)
     cancel_url: str | None = Field(default=None, max_length=500)
+    duration_days: int | None = Field(default=None, ge=1, le=365)
+    extra_requests: int = Field(default=0, ge=0, le=500_000)
+    extra_apps: int = Field(default=0, ge=0, le=500)
+    extra_members: int = Field(default=0, ge=0, le=500)
+    extra_history_days: int = Field(default=0, ge=0, le=3650)
 
 
 def _activate_organization_plan(
@@ -67,9 +83,12 @@ def _activate_organization_plan(
     org.plan_id = plan.id
     org.billing_cycle = billing_cycle
     org.max_requests = plan.max_requests
+    org.max_requests_per_day = plan.max_requests_per_day
+    org.max_requests_per_week = plan.max_requests_per_week
     org.max_apps = plan.max_apps
     org.max_members = plan.max_members
     org.history_days = plan.history_days
+    org.expiry_warning_sent_at = None
     org.onboarding_completed = True
     org.onboarding_step = 5
 
@@ -128,13 +147,29 @@ def _finish_onboarding_payment(
     payment.status = "succeeded"
     payment.completed_at = payment.completed_at or datetime.now(timezone.utc)
     if not org.onboarding_completed:
-        _activate_organization_plan(
-            db,
-            org,
-            plan,
-            billing_cycle=payment.billing_cycle or "monthly",
-            is_trial=False,
-        )
+        meta: dict[str, Any] = {}
+        try:
+            meta = json.loads(payment.metadata_json or "{}")
+        except (TypeError, ValueError):
+            meta = {}
+        if payment.billing_cycle == "one_time":
+            apply_onetime_entitlement_to_org(
+                db,
+                org,
+                plan,
+                meta.get("one_time_allocation") if isinstance(meta, dict) else None,
+            )
+            seed_default_role_permissions(db, org.id)
+            db.commit()
+            db.refresh(org)
+        else:
+            _activate_organization_plan(
+                db,
+                org,
+                plan,
+                billing_cycle=payment.billing_cycle or "monthly",
+                is_trial=False,
+            )
     else:
         # A provider may redirect/retry its callback. Do not extend the
         # subscription a second time for the same already-completed payment.
@@ -180,6 +215,7 @@ def get_onboarding_state(
         **serialize_client_session(db, member, org),
         "plans": [serialize_plan(db, p, org.currency) for p in plans],
         "payment_methods": get_enabled_payment_methods(db),
+        "one_time_settings": get_onetime_settings(db),
         "exchange_rate_source": currency_rate.rate_source if currency_rate else "seed",
         "exchange_rate_as_of": currency_rate.rate_as_of.isoformat() if currency_rate and currency_rate.rate_as_of else None,
     }
@@ -194,7 +230,7 @@ def select_plan(
 ) -> dict[str, Any]:
     """Step 4: Free plan activates immediately; paid plan advances to Step 5 Payment."""
     member, org = deps
-    cycle = "yearly" if body.billing_cycle == "yearly" else "monthly"
+    cycle = normalize_billing_cycle(body.billing_cycle)
 
     plan = (
         db.query(Plan)
@@ -226,6 +262,38 @@ def select_plan(
     org.onboarding_step = 5
     db.commit()
     db.refresh(org)
+
+    if cycle == "one_time":
+        quote = compute_onetime_quote(
+            db,
+            plan,
+            org.currency,
+            duration_days=body.duration_days,
+            extra_requests=body.extra_requests,
+            extra_apps=body.extra_apps,
+            extra_members=body.extra_members,
+            extra_history_days=body.extra_history_days,
+        )
+        return {
+            "completed": False,
+            "step": 5,
+            "checkout": {
+                "plan": serialize_plan(db, plan, org.currency),
+                "billing_cycle": "one_time",
+                "total_amount": quote["net_amount"],
+                "total_usd": quote["net_usd"],
+                "gross_amount": quote["gross_amount"],
+                "savings_amount": quote["savings_amount"],
+                "discount_percent": quote["discount_percent"],
+                "duration_days": quote["duration_days"],
+                "one_time_quote": quote,
+                "currency": quote["currency"],
+                "symbol": quote["symbol"],
+                "decimals": quote["decimals"],
+            },
+            "payment_methods": get_enabled_payment_methods(db),
+            **serialize_client_session(db, member, org),
+        }
 
     unit_usd = plan.yearly_price_usd * 12 if cycle == "yearly" else plan.monthly_price_usd
     converted = convert_usd_amount(db, unit_usd, org.currency)
@@ -260,7 +328,7 @@ def complete_payment(
     if org.onboarding_completed:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="L'onboarding de cette organisation est déjà terminé.")
 
-    cycle = "yearly" if body.billing_cycle == "yearly" else "monthly"
+    cycle = normalize_billing_cycle(body.billing_cycle)
     provider = body.provider.strip().lower()
 
     plan = (
@@ -309,8 +377,35 @@ def complete_payment(
     else:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Moyen de paiement non reconnu.")
 
-    unit_usd = plan.yearly_price_usd * 12 if cycle == "yearly" else plan.monthly_price_usd
-    converted = convert_usd_amount(db, unit_usd, org.currency)
+    one_time_allocation: dict[str, Any] | None = None
+    if cycle == "one_time":
+        quote = compute_onetime_quote(
+            db,
+            plan,
+            org.currency,
+            duration_days=body.duration_days,
+            extra_requests=body.extra_requests,
+            extra_apps=body.extra_apps,
+            extra_members=body.extra_members,
+            extra_history_days=body.extra_history_days,
+        )
+        converted = {
+            "amount": quote["net_amount"],
+            "currency": quote["currency"],
+            "amount_usd": quote["net_usd"],
+            "rate_from_usd": quote.get("rate_from_usd"),
+            "effective_rate_from_usd": quote.get("effective_rate_from_usd"),
+            "fx_buffer_percent": quote.get("fx_buffer_percent"),
+        }
+        one_time_allocation = {
+            "duration_days": quote["duration_days"],
+            "allocated_limits": quote["allocated_limits"],
+            "extras": quote["extras"],
+            "discount_percent": quote["discount_percent"],
+        }
+    else:
+        unit_usd = plan.yearly_price_usd * 12 if cycle == "yearly" else plan.monthly_price_usd
+        converted = convert_usd_amount(db, unit_usd, org.currency)
 
     now = datetime.now(timezone.utc)
     if provider == "sandbox":
@@ -330,6 +425,7 @@ def complete_payment(
                     "rate_from_usd": converted.get("rate_from_usd"),
                     "effective_rate_from_usd": converted.get("effective_rate_from_usd"),
                     "fx_buffer_percent": converted.get("fx_buffer_percent"),
+                    **({"one_time_allocation": one_time_allocation} if one_time_allocation else {}),
                 }
             ),
             status="succeeded",
@@ -395,6 +491,7 @@ def complete_payment(
                 "rate_from_usd": converted.get("rate_from_usd"),
                 "effective_rate_from_usd": converted.get("effective_rate_from_usd"),
                 "fx_buffer_percent": converted.get("fx_buffer_percent"),
+                **({"one_time_allocation": one_time_allocation} if one_time_allocation else {}),
             }
         ),
         status="pending",

@@ -36,6 +36,7 @@ class OrgStatus(str, enum.Enum):
     trial = "trial"
     active = "active"
     past_due = "past_due"
+    expired = "expired"
     suspended = "suspended"
     cancelled = "cancelled"
 
@@ -88,13 +89,20 @@ class Organization(Base):
 
     # Effective quotas (plan + active add-ons, or custom overrides)
     max_requests: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
+    max_requests_per_day: Mapped[int] = mapped_column(Integer, default=-1, nullable=False)
+    max_requests_per_week: Mapped[int] = mapped_column(Integer, default=-1, nullable=False)
     max_apps: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     max_members: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     history_days: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
 
-    # Compteur mensuel : 1 analyse lancée = 1 requête
+    # Compteurs : 1 analyse lancée = 1 requête (période / jour / semaine)
     requests_this_month: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     billing_month: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    requests_today: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    quota_day: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    requests_this_week: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    quota_week: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    expiry_warning_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     scheduled_plan_slug: Mapped[str | None] = mapped_column(String(50), nullable=True)
     scheduled_cycle: Mapped[str | None] = mapped_column(String(15), nullable=True)
@@ -328,6 +336,7 @@ class OrgAddon(Base):
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     feature: Mapped[str] = mapped_column(String(60), nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    used_quantity: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     unit_price_usd: Mapped[float] = mapped_column(Float, nullable=False)
     currency: Mapped[str] = mapped_column(String(10), default="USD", nullable=False)
     valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

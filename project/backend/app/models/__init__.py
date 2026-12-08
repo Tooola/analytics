@@ -177,6 +177,7 @@ class AnalysisRun(Base):
     ai_interpretation: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON blob
     operator_username: Mapped[str | None] = mapped_column(String(100), nullable=True)  # Admin or API key identity
     organization_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    export_usage_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

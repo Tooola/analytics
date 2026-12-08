@@ -6,6 +6,7 @@ import { masterApi } from '../masterApi';
 const GROUPS = [
   { id: 'smtp', labelFr: 'Email (SMTP Brevo)', labelEn: 'Email (SMTP)', icon: Mail },
   { id: 'payment', labelFr: 'Paiements (PayPal / PawaPay)', labelEn: 'Payments', icon: CreditCard },
+  { id: 'one_time', labelFr: 'Paiement Unique (Pass)', labelEn: 'One-Time Pass', icon: CreditCard },
   { id: 'ai', labelFr: 'Moteur IA (Groq / OpenAI)', labelEn: 'AI Provider', icon: Cpu },
   { id: 'otp_trial', labelFr: 'OTP, Trial & Identité', labelEn: 'OTP, Trial & Identity', icon: Shield },
   { id: 'retention', labelFr: 'Conservation & suppressions', labelEn: 'Retention & deletion', icon: Shield },
@@ -382,6 +383,91 @@ export default function MasterSettings() {
                 />
               </div>
             ))}
+          </div>
+        )}
+
+        {tab === 'one_time' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="sm:col-span-2 flex items-center justify-between gap-4 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800">
+              <div>
+                <p className="text-[10px] font-bold uppercase text-slate-400">
+                  {isFr ? 'Activer le Paiement Unique (Pass temporaire)' : 'Enable One-Time Pass globally'}
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {isFr
+                    ? 'Affiche la section Paiement Unique sur la Landing Page, l’Onboarding et l’Abonnement client.'
+                    : 'Displays the One-Time Pass configurator across Landing, Onboarding, and Client Subscription.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={getVal('one_time', 'enabled') !== 'false'}
+                onClick={() =>
+                  setVal(
+                    'one_time',
+                    'enabled',
+                    getVal('one_time', 'enabled') !== 'false' ? 'false' : 'true'
+                  )
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  getVal('one_time', 'enabled') !== 'false' ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                    getVal('one_time', 'enabled') !== 'false' ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+            <div>
+              <label className="text-[10px] font-bold uppercase text-slate-400">
+                {isFr ? 'Durées proposées (jours, séparées par virgule)' : 'Duration presets (comma-separated days)'}
+              </label>
+              <input
+                value={getVal('one_time', 'duration_presets') || '7,14,30,60,90'}
+                onChange={(e) => setVal('one_time', 'duration_presets', e.target.value)}
+                placeholder="7,14,30,60,90"
+                className="w-full mt-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent font-mono"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] font-bold uppercase text-slate-400">
+                {isFr ? 'Remise par défaut (%)' : 'Default discount (%)'}
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="90"
+                step="0.5"
+                value={getVal('one_time', 'default_discount_percent') || '25'}
+                onChange={(e) => setVal('one_time', 'default_discount_percent', e.target.value)}
+                className="w-full mt-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent font-mono"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] font-bold uppercase text-slate-400">
+                {isFr ? 'Texte badge promo (FR, optionnel)' : 'Promo badge text (FR, optional)'}
+              </label>
+              <input
+                value={getVal('one_time', 'badge_text_fr')}
+                onChange={(e) => setVal('one_time', 'badge_text_fr', e.target.value)}
+                placeholder="Ex: Offre spéciale Pass Audit"
+                className="w-full mt-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] font-bold uppercase text-slate-400">
+                {isFr ? 'Texte badge promo (EN, optionnel)' : 'Promo badge text (EN, optional)'}
+              </label>
+              <input
+                value={getVal('one_time', 'badge_text_en')}
+                onChange={(e) => setVal('one_time', 'badge_text_en', e.target.value)}
+                placeholder="Ex: Special One-Time Pass Offer"
+                className="w-full mt-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-transparent"
+              />
+            </div>
           </div>
         )}
 

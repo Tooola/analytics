@@ -9,7 +9,7 @@ Business rules:
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import BackgroundTasks, HTTPException, status
 from sqlalchemy.orm import Session
@@ -30,6 +30,8 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
     "owner": {
         "view_dashboard": True,
         "use_quick_test": True,
+        "upload_analyze_files": True,
+        "export_presentation": True,
         "view_history": True,
         "create_apps": True,
         "view_api_keys": True,
@@ -46,6 +48,8 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
     "admin": {
         "view_dashboard": True,
         "use_quick_test": True,
+        "upload_analyze_files": True,
+        "export_presentation": True,
         "view_history": True,
         "create_apps": True,
         "view_api_keys": True,
@@ -62,6 +66,8 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
     "developer": {
         "view_dashboard": True,
         "use_quick_test": True,
+        "upload_analyze_files": False,
+        "export_presentation": False,
         "view_history": True,
         "create_apps": False,
         "view_api_keys": True,
@@ -78,6 +84,8 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
     "viewer": {
         "view_dashboard": True,
         "use_quick_test": False,
+        "upload_analyze_files": False,
+        "export_presentation": False,
         "view_history": True,
         "create_apps": False,
         "view_api_keys": False,
@@ -141,6 +149,7 @@ def get_effective_limits(db: Session, org: Organization) -> dict[str, int]:
     max_members = org.max_members
     history_days = org.history_days
 
+    extra_export_credits = 0
     active_addons = (
         db.query(OrgAddon)
         .filter(OrgAddon.org_id == org.id, OrgAddon.valid_until > now)
@@ -155,12 +164,17 @@ def get_effective_limits(db: Session, org: Organization) -> dict[str, int]:
             max_members += addon.quantity
         elif addon.feature == "extendedHistory" and history_days > 0:
             history_days += addon.quantity
+        elif addon.feature == "extraExports":
+            extra_export_credits += max(0, int(addon.quantity or 0) - int(addon.used_quantity or 0))
 
     return {
         "max_requests": max_requests,
+        "max_requests_per_day": org.max_requests_per_day,
+        "max_requests_per_week": org.max_requests_per_week,
         "max_apps": max_apps,
         "max_members": max_members,
         "history_days": history_days,
+        "extra_export_credits": extra_export_credits,
     }
 
 
@@ -193,10 +207,13 @@ def process_due_scheduled_plan_change(db: Session, org: Organization) -> bool:
     org.plan_id = plan.id
     org.billing_cycle = org.scheduled_cycle or "monthly"
     org.max_requests = plan.max_requests
+    org.max_requests_per_day = plan.max_requests_per_day
+    org.max_requests_per_week = plan.max_requests_per_week
     org.max_apps = plan.max_apps
     org.max_members = plan.max_members
     org.history_days = plan.history_days
     org.trial_ends_at = None
+    org.expiry_warning_sent_at = None
     org.status = OrgStatus.active if plan.is_free else OrgStatus.past_due
     org.sub_valid_until = None
     org.scheduled_plan_slug = None
@@ -206,12 +223,137 @@ def process_due_scheduled_plan_change(db: Session, org: Organization) -> bool:
     return True
 
 
-def _sync_billing_month(org: Organization) -> str:
-    current_month = datetime.now(timezone.utc).strftime("%Y-%m")
+def is_org_read_only(org: Organization) -> bool:
+    """Return True when the organization has reached end-of-period and is locked in read-only mode."""
+    return org.status in (OrgStatus.expired, OrgStatus.past_due)
+
+
+def sync_organization_expiration(
+    db: Session,
+    org: Organization,
+    background_tasks: BackgroundTasks | None = None,
+) -> bool:
+    """Synchronize scheduled downgrades, pre-expiry warnings, and strict expiration lockouts."""
+    process_due_scheduled_plan_change(db, org)
+    if (
+        org.is_archived
+        or org.deletion_requested_at
+        or org.is_suspended
+        or not org.onboarding_completed
+        or org.sub_valid_until is None
+    ):
+        return False
+
+    valid_until = org.sub_valid_until
+    if valid_until.tzinfo is None:
+        valid_until = valid_until.replace(tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+
+    if valid_until <= now:
+        if org.status in (
+            OrgStatus.expired,
+            OrgStatus.past_due,
+            OrgStatus.suspended,
+            OrgStatus.cancelled,
+        ):
+            return False
+        is_one_time_or_trial = (
+            org.billing_cycle == "one_time"
+            or org.status == OrgStatus.trial
+            or bool(org.plan and org.plan.is_free)
+        )
+        org.status = OrgStatus.expired if is_one_time_or_trial else OrgStatus.past_due
+        already_notified = (
+            db.query(AppNotification.id)
+            .filter(
+                AppNotification.org_id == org.id,
+                AppNotification.category == "subscription_expired",
+                AppNotification.created_at >= valid_until - timedelta(minutes=5),
+            )
+            .first()
+        )
+        if not already_notified:
+            notify_org_managers(
+                db,
+                org.id,
+                title_fr="Période expirée — Mode lecture seule activé",
+                title_en="Period expired — Read-only mode enabled",
+                body_fr=(
+                    "Votre période allouée est arrivée à expiration. Vos historiques et documents restent "
+                    "consultables en lecture seule ; prolongez ou activez un plan pour relancer vos analyses."
+                ),
+                body_en=(
+                    "Your allocated period has expired. History and exported decks remain readable in "
+                    "read-only mode; renew or activate a plan to resume analyses."
+                ),
+                category="subscription_expired",
+                action_url="tab:subscription",
+                background_tasks=background_tasks,
+            )
+        db.commit()
+        return True
+
+    seconds_left = (valid_until - now).total_seconds()
+    if (
+        0 < seconds_left <= 7 * 86400
+        and org.status in (OrgStatus.active, OrgStatus.trial)
+        and not org.expiry_warning_sent_at
+    ):
+        days_left = max(1, math.ceil(seconds_left / 86400))
+        org.expiry_warning_sent_at = now
+        notify_org_managers(
+            db,
+            org.id,
+            title_fr=f"Votre période expire dans {days_left} jour(s)",
+            title_en=f"Your period expires in {days_left} day(s)",
+            body_fr=(
+                f"Il reste {days_left} jour(s) avant la fin de votre période. Passé ce délai, vos ressources "
+                "seront bloquées et votre espace passera en lecture seule."
+            ),
+            body_en=(
+                f"{days_left} day(s) remain before your period ends. Afterward, active resources are locked "
+                "and your workspace becomes read-only."
+            ),
+            category="subscription_expiring_soon",
+            action_url="tab:subscription",
+            background_tasks=background_tasks,
+        )
+        db.commit()
+    return False
+
+
+def require_writable_org(
+    db: Session,
+    org: Organization,
+    background_tasks: BackgroundTasks | None = None,
+) -> None:
+    """Reject mutations with HTTP 402 once the paid or trial period has expired."""
+    sync_organization_expiration(db, org, background_tasks)
+    if is_org_read_only(org):
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=(
+                "Votre période est expirée : toutes les ressources sont en lecture seule. "
+                "Prolongez ou choisissez un plan pour réactiver votre espace."
+            ),
+        )
+
+
+def _sync_quota_windows(org: Organization, now: datetime | None = None) -> tuple[str, str, str]:
+    now = now or datetime.now(timezone.utc)
+    current_month = now.strftime("%Y-%m")
+    current_day = now.strftime("%Y-%m-%d")
+    current_week = now.strftime("%G-W%V")
     if org.billing_month != current_month:
         org.billing_month = current_month
         org.requests_this_month = 0
-    return current_month
+    if org.quota_day != current_day:
+        org.quota_day = current_day
+        org.requests_today = 0
+    if org.quota_week != current_week:
+        org.quota_week = current_week
+        org.requests_this_week = 0
+    return current_day, current_week, current_month
 
 
 def check_and_consume_quota(
@@ -219,7 +361,7 @@ def check_and_consume_quota(
     org_id: str,
     background_tasks: BackgroundTasks | None = None,
 ) -> dict[str, int]:
-    """Verify org status and monthly request quota, then increment usage by 1."""
+    """Verify org status, expiry, daily/weekly anti-pump caps, and period quota, then increment usage."""
     org = db.query(Organization).filter(Organization.id == org_id).first()
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organisation introuvable.")
@@ -236,27 +378,52 @@ def check_and_consume_quota(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Organisation suspendue ou en cours de fermeture. Veuillez contacter ITTIQ.",
         )
-    process_due_scheduled_plan_change(db, org)
-    if org.status == OrgStatus.past_due:
+    sync_organization_expiration(db, org, background_tasks)
+    if is_org_read_only(org):
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="Votre période payée est terminée. Finalisez le renouvellement de votre abonnement pour reprendre les analyses.",
+            detail=(
+                "Votre période payée ou d'essai est terminée : toutes les ressources sont en lecture seule. "
+                "Prolongez ou activez un plan pour reprendre les analyses."
+            ),
         )
 
-    current_month = _sync_billing_month(org)
+    _, _, current_month = _sync_quota_windows(org)
     limits = get_effective_limits(db, org)
+    max_day = limits["max_requests_per_day"]
+    max_week = limits["max_requests_per_week"]
     max_req = limits["max_requests"]
+
+    if max_day > 0 and org.requests_today >= max_day:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"Quota journalier atteint ({org.requests_today}/{max_day} analyses aujourd'hui). "
+                "Revenez demain ou passez à un forfait supérieur."
+            ),
+        )
+
+    if max_week > 0 and org.requests_this_week >= max_week:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"Quota hebdomadaire atteint ({org.requests_this_week}/{max_week} analyses cette semaine). "
+                "Revenez la semaine prochaine ou passez à un forfait supérieur."
+            ),
+        )
 
     if max_req > 0 and org.requests_this_month >= max_req:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
-                f"Quota mensuel atteint ({org.requests_this_month}/{max_req} analyses). "
+                f"Quota de la période atteint ({org.requests_this_month}/{max_req} analyses). "
                 "Passez au plan supérieur ou ajoutez un pack de requêtes."
             ),
         )
 
     used_before = org.requests_this_month
+    org.requests_today += 1
+    org.requests_this_week += 1
     org.requests_this_month += 1
     if max_req > 0:
         warning_threshold = max(1, math.ceil(max_req * 0.8))
@@ -313,4 +480,8 @@ def check_and_consume_quota(
     return {
         "used": org.requests_this_month,
         "limit": max_req,
+        "used_today": org.requests_today,
+        "limit_day": max_day,
+        "used_week": org.requests_this_week,
+        "limit_week": max_week,
     }

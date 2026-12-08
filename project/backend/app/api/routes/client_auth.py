@@ -11,6 +11,7 @@ Routes:
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -48,10 +49,13 @@ from app.services.email_templates import render_email
 from app.services.client_sessions import issue_client_session
 from app.services.audit_service import record_org_audit
 from app.services.platform_config import get_bool, get_int
+from app.services.onetime_pricing import get_org_active_onetime_duration_days, normalize_billing_cycle
 from app.services.quota_service import (
     DEFAULT_ROLE_PERMISSIONS,
+    _sync_quota_windows,
     get_effective_limits,
     has_org_permission,
+    is_org_read_only,
 )
 from app.services.notifications_service import create_notification, notify_master_admins, notify_org_managers
 
@@ -254,7 +258,15 @@ def _create_and_send_otp(
 
 
 def serialize_client_session(db: Session, member: OrgMember, org: Organization) -> dict[str, Any]:
+    _sync_quota_windows(org)
     limits = get_effective_limits(db, org)
+    days_remaining: int | None = None
+    if org.sub_valid_until:
+        valid_until = org.sub_valid_until
+        if valid_until.tzinfo is None:
+            valid_until = valid_until.replace(tzinfo=timezone.utc)
+        delta_seconds = (valid_until - datetime.now(timezone.utc)).total_seconds()
+        days_remaining = max(0, math.ceil(delta_seconds / 86400)) if delta_seconds > 0 else 0
     role_val = member.role.value if hasattr(member.role, "value") else str(member.role)
     perms = {
         k: has_org_permission(db, org.id, role_val, k)
@@ -296,10 +308,18 @@ def serialize_client_session(db: Session, member: OrgMember, org: Organization) 
             "onboarding_completed": org.onboarding_completed,
             "onboarding_step": org.onboarding_step,
             "max_requests": limits["max_requests"],
+            "max_requests_per_day": limits["max_requests_per_day"],
+            "max_requests_per_week": limits["max_requests_per_week"],
             "max_apps": limits["max_apps"],
             "max_members": limits["max_members"],
             "history_days": limits["history_days"],
+            "extra_export_credits": limits.get("extra_export_credits", 0),
             "requests_this_month": org.requests_this_month,
+            "requests_today": org.requests_today,
+            "requests_this_week": org.requests_this_week,
+            "is_read_only": is_org_read_only(org),
+            "days_remaining": days_remaining,
+            "active_one_time_duration_days": get_org_active_onetime_duration_days(db, org),
             "trial_ends_at": org.trial_ends_at.isoformat() if org.trial_ends_at else None,
             "sub_valid_until": org.sub_valid_until.isoformat() if org.sub_valid_until else None,
             "scheduled_plan_slug": org.scheduled_plan_slug,
@@ -345,7 +365,7 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict[str, 
         if p:
             intended_slug = p.slug
 
-    intended_cycle = "yearly" if body.intended_cycle == "yearly" else "monthly"
+    intended_cycle = normalize_billing_cycle(body.intended_cycle)
 
     try:
         country_code = validate_country_code(body.country)
@@ -377,6 +397,8 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict[str, 
                 onboarding_completed=False,
                 onboarding_step=3,
                 max_requests=free_plan.max_requests,
+                max_requests_per_day=free_plan.max_requests_per_day,
+                max_requests_per_week=free_plan.max_requests_per_week,
                 max_apps=free_plan.max_apps,
                 max_members=free_plan.max_members,
                 history_days=free_plan.history_days,
@@ -424,6 +446,8 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> dict[str, 
             onboarding_completed=False,
             onboarding_step=3,
             max_requests=free_plan.max_requests,
+            max_requests_per_day=free_plan.max_requests_per_day,
+            max_requests_per_week=free_plan.max_requests_per_week,
             max_apps=free_plan.max_apps,
             max_members=free_plan.max_members,
             history_days=free_plan.history_days,

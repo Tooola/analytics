@@ -19,15 +19,18 @@ import {
   RotateCw,
   Send,
   Shield,
+  SlidersHorizontal,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
-import QuickTest from '../../../pages/QuickTest';
+import AnalysisStudio, { ExportPresentationBar } from './AnalysisStudio';
 import BiReport from '../../../components/BiReport';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useClientAuth } from '../ClientAuthContext';
 import { clientApi } from '../clientApi';
 import { formatMoney } from '../../../shared/utils/currency';
+import OneTimeConfigurator, { DEFAULT_ONETIME_CONFIG } from '../../../shared/components/OneTimeConfigurator';
 import { useConfirm } from '../../../shared/components/ConfirmDialog';
 
 const cardClass =
@@ -99,8 +102,7 @@ function usePortalCopy() {
 }
 
 export function OrgQuickTest() {
-  const { member } = useClientAuth();
-  return <QuickTest currentUser={member} apiClient={clientApi} saveLocalHistory={false} />;
+  return <AnalysisStudio />;
 }
 
 export function OrgApps() {
@@ -407,6 +409,7 @@ export function OrgApps() {
 
 export function OrgHistory() {
   const { isFr, load, error: defaultError } = usePortalCopy();
+  const { member } = useClientAuth();
   const [runs, setRuns] = useState([]);
   const [historyDays, setHistoryDays] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -468,6 +471,19 @@ export function OrgHistory() {
               <div><h2 className="font-bold text-slate-900 dark:text-white">{selected.dataset_name}</h2><p className="text-xs text-slate-500 mt-1">{selected.analysis_types?.join(', ')} · {selected.row_count} {isFr ? 'lignes' : 'rows'}</p></div>
               <button onClick={() => setSelected(null)} className="shrink-0 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-indigo-600 dark:border-slate-700">{isFr ? 'Fermer' : 'Close'}</button>
             </div>
+            <ExportPresentationBar
+              runId={selected.id}
+              defaultTitle={selected.dataset_name}
+              canExport={Boolean(member?.permissions?.export_presentation)}
+              source="history"
+              exportState={selected.export_state || null}
+              onExportStateChange={(next) => setSelected((prev) => (prev ? { ...prev, export_state: next } : prev))}
+              onNavigateTab={(tabId) => {
+                setSelected(null);
+                window.dispatchEvent(new CustomEvent('oak:client_navigate_tab', { detail: { tab: tabId } }));
+              }}
+            />
+            <div className="mt-4" />
             <BiReport
               report={{
                 ...selected,
@@ -1073,11 +1089,28 @@ export function OrgSubscription() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [cycle, setCycle] = useState('monthly');
+  const [cycle, setCycle] = useState(org?.billing_cycle || 'monthly');
+  const [oneTimeConfig, setOneTimeConfig] = useState(() => ({
+    ...DEFAULT_ONETIME_CONFIG,
+    duration_days: org?.active_one_time_duration_days > 0 ? org.active_one_time_duration_days : DEFAULT_ONETIME_CONFIG.duration_days,
+  }));
+  const [oneTimePlanSlug, setOneTimePlanSlug] = useState(org?.plan_slug || '');
   const [provider, setProvider] = useState('pawapay');
   const [phone, setPhone] = useState(org?.phone || '');
   const [selectedPlan, setSelectedPlan] = useState(null);
   const canChange = Boolean(member?.permissions?.change_plan);
+
+  useEffect(() => {
+    if (org?.billing_cycle) {
+      setCycle(org.billing_cycle);
+    }
+    if (org?.plan_slug) {
+      setOneTimePlanSlug((prev) => prev || org.plan_slug);
+    }
+    if (org?.billing_cycle === 'one_time' && org?.active_one_time_duration_days > 0) {
+      setOneTimeConfig((prev) => ({ ...prev, duration_days: org.active_one_time_duration_days }));
+    }
+  }, [org?.billing_cycle, org?.plan_slug, org?.active_one_time_duration_days]);
 
   const loadData = useCallback(async () => {
     setLoading(true); setError('');
@@ -1098,7 +1131,7 @@ export function OrgSubscription() {
     return () => window.removeEventListener('oak:client_payment_updated', refreshAfterPayment);
   }, [loadData]);
 
-  const changePlan = async (plan) => {
+  const changePlan = async (plan, overrideCfg = null, overrideQuote = null) => {
     if (plan.is_free) {
       const accepted = await confirm({
         title: isFr ? 'Passer au forfait gratuit ?' : 'Switch to the free plan?',
@@ -1109,7 +1142,50 @@ export function OrgSubscription() {
         danger: true,
       });
       if (!accepted) return;
+    } else if (cycle === 'one_time') {
+      const activeCfg = overrideCfg || oneTimeConfig;
+      const q = overrideQuote;
+      const targetDays = q?.target_duration_days || activeCfg.duration_days || plan.one_time_duration_days || 30;
+      const billableDays = q?.billable_days ?? targetDays;
+      const isExt = Boolean(q?.is_active_pass_plan);
+      const selectedMethod = (data?.payment_methods || []).find((m) => m.id === provider);
+      const netStr = formatMoney(q?.net_amount ?? plan.one_time_price ?? plan.monthly_price, plan.currency, plan.currency_symbol, plan.currency_decimals, isFr ? 'fr' : 'en');
+      const grossStr = (q?.gross_amount && q.gross_amount > q.net_amount)
+        ? formatMoney(q.gross_amount, plan.currency, plan.currency_symbol, plan.currency_decimals, isFr ? 'fr' : 'en')
+        : '';
+      const accepted = await confirm({
+        title: isExt
+          ? (isFr ? 'Confirmer la prolongation du Pass ?' : 'Confirm Pass extension?')
+          : (isFr ? 'Confirmer l’activation du Pass ?' : 'Confirm One-Time Pass?'),
+        message: isFr
+          ? 'Vérifiez le récapitulatif ci-dessous avant la redirection vers le paiement.'
+          : 'Review your order summary below before continuing to payment.',
+        confirmLabel: isFr ? `Payer ${netStr}` : `Pay ${netStr}`,
+        receipt: {
+          badge: isExt
+            ? (isFr ? 'Prolongation Pass Unique' : 'Pass Extension')
+            : (isFr ? 'Pass Paiement Unique' : 'One-Time Pass'),
+          discountNote: (q?.discount_percent || plan.one_time_discount_percent)
+            ? `-${Math.round(q?.discount_percent || plan.one_time_discount_percent)}%`
+            : '',
+          rows: [
+            { label: isFr ? 'Forfait' : 'Plan', value: isFr ? plan.name_fr : plan.name_en },
+            {
+              label: isExt ? (isFr ? 'Durée ajoutée' : 'Extension added') : (isFr ? 'Durée du Pass' : 'Pass duration'),
+              value: isExt
+                ? `+${billableDays} ${isFr ? 'jours' : 'days'} (${isFr ? 'total' : 'total'} ${targetDays}j)`
+                : `${targetDays} ${isFr ? 'jours' : 'days'}`,
+            },
+          ],
+          paymentMethod: `${isFr ? selectedMethod?.name_fr : selectedMethod?.name_en || provider}${provider === 'pawapay' && phone ? ` · ${phone}` : ''}`,
+          totalLabel: isFr ? 'Total à payer' : 'Total due',
+          totalValue: netStr,
+          strikethroughTotal: grossStr,
+        },
+      });
+      if (!accepted) return;
     }
+    const effectiveCfg = overrideCfg || oneTimeConfig;
     setBusy(true); setError('');
     try {
       const result = await clientApi.changeSubscription({
@@ -1119,6 +1195,7 @@ export function OrgSubscription() {
         phone,
         return_url: `${window.location.origin}/app?payment=${provider}`,
         cancel_url: `${window.location.origin}/app?payment=cancelled`,
+        ...(cycle === 'one_time' ? effectiveCfg : {}),
       });
       if (result.completed) {
         applyAuthData(result);
@@ -1197,12 +1274,73 @@ export function OrgSubscription() {
             </div>
           )}
           <div className={`${cardClass} mb-5 flex flex-wrap items-center justify-between gap-4`}>
-            <div><p className="text-[10px] uppercase tracking-wider text-slate-400">{isFr ? 'Forfait actuel' : 'Current plan'}</p><p className="text-lg font-extrabold text-slate-900 dark:text-white uppercase mt-1">{org?.plan_name || org?.plan_slug}</p><p className="text-xs text-slate-500 mt-1">{org?.status} · {org?.billing_cycle || 'monthly'} · {org?.currency}{org?.sub_valid_until ? ` · ${isFr ? 'fin de période' : 'period ends'} ${new Date(org.sub_valid_until).toLocaleDateString(isFr ? 'fr-FR' : 'en-US')}` : ''}</p></div>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[10px] uppercase tracking-wider text-slate-400">{isFr ? 'Forfait actuel' : 'Current plan'}</p>
+                {org?.billing_cycle === 'one_time' ? (
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 text-[10px] font-extrabold uppercase tracking-wider">
+                    {isFr ? 'Pass Paiement Unique · Sans renouvellement' : 'One-Time Pass · Non-recurring'}
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 text-[10px] font-extrabold uppercase tracking-wider">
+                    {org?.billing_cycle === 'yearly'
+                      ? (isFr ? 'Abonnement Annuel' : 'Yearly Subscription')
+                      : (isFr ? 'Abonnement Mensuel' : 'Monthly Subscription')}
+                  </span>
+                )}
+              </div>
+              <p className="text-lg font-extrabold text-slate-900 dark:text-white uppercase">
+                {org?.plan_name || org?.plan_slug}
+                {org?.billing_cycle === 'one_time' ? (isFr ? ' — Pass Temporaire' : ' — Temporary Pass') : ''}
+              </p>
+              <p className="text-xs text-slate-500">
+                {org?.status} · {org?.currency}
+                {org?.sub_valid_until
+                  ? ` · ${org?.billing_cycle === 'one_time' ? (isFr ? 'expire le' : 'expires') : (isFr ? 'fin de période' : 'period ends')} ${new Date(org.sub_valid_until).toLocaleDateString(isFr ? 'fr-FR' : 'en-US')}`
+                  : ''}
+                {typeof org?.days_remaining === 'number' ? ` (${org.days_remaining}${isFr ? 'j restants' : 'd left'})` : ''}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 text-[11px]">
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-semibold">
+                {org?.max_requests < 0 ? '∞' : org?.max_requests} {isFr ? 'analyses' : 'analyses'}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-semibold">
+                {org?.max_apps < 0 ? '∞' : org?.max_apps} {isFr ? 'apps' : 'apps'}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-semibold">
+                {org?.max_members < 0 ? '∞' : org?.max_members} {isFr ? 'membres' : 'members'}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-semibold">
+                {org?.history_days < 0 ? '∞' : `${org?.history_days}${isFr ? 'j hist.' : 'd hist.'}`}
+              </span>
+            </div>
           </div>
           <div className="flex justify-center mb-5">
-            <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800">{['monthly', 'yearly'].map((item) => <button key={item} onClick={() => setCycle(item)} className={`px-4 py-2 rounded-lg text-xs font-bold ${cycle === item ? 'bg-white dark:bg-slate-900 text-indigo-600 shadow-sm' : 'text-slate-500'}`}>{item === 'monthly' ? (isFr ? 'Mensuel' : 'Monthly') : (isFr ? 'Annuel' : 'Yearly')}</button>)}</div>
+            <div className="inline-flex flex-wrap justify-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+              {['monthly', 'yearly', 'one_time'].map((item) => (
+                <button
+                  key={item}
+                  onClick={() => {
+                    setCycle(item);
+                    setSelectedPlan(null);
+                  }}
+                  className={`px-4 py-2 rounded-lg text-xs font-bold ${
+                    cycle === item
+                      ? (item === 'one_time' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white dark:bg-slate-900 text-indigo-600 shadow-sm')
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {item === 'monthly'
+                    ? (isFr ? 'Mensuel' : 'Monthly')
+                    : item === 'yearly'
+                    ? (isFr ? 'Annuel' : 'Yearly')
+                    : (isFr ? 'Paiement Unique (Remise)' : 'One-Time Pass (Promo)')}
+                </button>
+              ))}
+            </div>
           </div>
-          {selectedPlan && (
+          {cycle !== 'one_time' && selectedPlan && (
             <section className={`${cardClass} mb-5 border-indigo-300 dark:border-indigo-800 ring-1 ring-indigo-500/10`}>
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
@@ -1210,7 +1348,9 @@ export function OrgSubscription() {
                   <h2 className="mt-1 text-base font-extrabold text-slate-900 dark:text-white">{isFr ? selectedPlan.name_fr : selectedPlan.name_en}</h2>
                   <p className="mt-1 text-sm font-bold text-indigo-600 dark:text-indigo-400">
                     {formatMoney(cycle === 'yearly' ? selectedPlan.yearly_price : selectedPlan.monthly_price, selectedPlan.currency, selectedPlan.currency_symbol, selectedPlan.currency_decimals, isFr ? 'fr' : 'en')}
-                    <span className="text-[11px] font-medium text-slate-400"> / {cycle === 'yearly' ? (isFr ? 'an' : 'year') : (isFr ? 'mois' : 'month')}</span>
+                    <span className="text-[11px] font-medium text-slate-400">
+                      {` / ${cycle === 'yearly' ? (isFr ? 'an' : 'year') : (isFr ? 'mois' : 'month')}`}
+                    </span>
                   </p>
                 </div>
                 <button type="button" onClick={() => setSelectedPlan(null)} className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-white">
@@ -1244,11 +1384,40 @@ export function OrgSubscription() {
               </div>
             </section>
           )}
+          {cycle === 'one_time' ? (
+            <OneTimeConfigurator
+              plans={plans}
+              language={isFr ? 'fr' : 'en'}
+              selectedPlanSlug={oneTimePlanSlug || plans.find((p) => p.one_time_enabled && !p.is_free)?.slug || ''}
+              onSelectPlanSlug={(slug) => setOneTimePlanSlug(slug)}
+              config={oneTimeConfig}
+              onChangeConfig={setOneTimeConfig}
+              fetchQuote={clientApi.getOneTimeQuote}
+              durationPresets={data?.one_time_settings?.duration_presets}
+              badgeText={isFr ? data?.one_time_settings?.badge_text_fr : data?.one_time_settings?.badge_text_en}
+              activeOneTimeSlug={org?.billing_cycle === 'one_time' && !org?.is_read_only ? org?.plan_slug : ''}
+              activeDurationDays={org?.billing_cycle === 'one_time' && !org?.is_read_only ? (org?.active_one_time_duration_days || 0) : 0}
+              showResourceSteppers={false}
+              paymentMethods={data?.payment_methods || []}
+              provider={provider}
+              onChangeProvider={setProvider}
+              phone={phone}
+              onChangePhone={setPhone}
+              submitting={busy}
+              disabled={!canChange}
+              compact
+              onSubmit={(slug, cfg, quote) => {
+                setOneTimeConfig(cfg);
+                const match = plans.find((p) => p.slug === slug);
+                if (match) changePlan(match, cfg, quote);
+              }}
+            />
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {plans.map((plan) => {
               const price = cycle === 'yearly' ? plan.yearly_price : plan.monthly_price;
-              const current = plan.slug === org?.plan_slug;
-              const needsRenewal = current && org?.status === 'past_due';
+              const current = plan.slug === org?.plan_slug && (org?.billing_cycle || 'monthly') === cycle;
+              const needsRenewal = current && (org?.status === 'past_due' || org?.status === 'expired');
               const isDowngrade = (planRank[plan.tier] ?? 1) < (planRank[currentPlan?.tier] ?? planRank[org?.plan_slug] ?? 1);
               const scheduled = org?.scheduled_plan_slug === plan.slug;
               return <article key={plan.slug} className={`${cardClass} flex flex-col ${current ? 'ring-2 ring-indigo-500/60' : ''}`}>
@@ -1261,6 +1430,7 @@ export function OrgSubscription() {
               </article>;
             })}
           </div>
+          )}
         </>
       )}
     </div>
@@ -1273,13 +1443,18 @@ export function OrgAddons() {
   const confirm = useConfirm();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [busyFeature, setBusyFeature] = useState('');
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [provider, setProvider] = useState('pawapay');
   const [phone, setPhone] = useState(org?.phone || '');
+  const [packsByFeature, setPacksByFeature] = useState({});
+  const [validityDays, setValidityDays] = useState(30);
+
   const canBuy = Boolean(member?.permissions?.buy_addons);
   const paymentMethods = data?.payment_methods || [];
+  const catalog = data?.catalog || [];
+  const lang = isFr ? 'fr' : 'en';
 
   const loadAddons = useCallback(async () => {
     setLoading(true); setError('');
@@ -1290,10 +1465,13 @@ export function OrgAddons() {
         || response.payment_methods?.find((method) => method.id === 'pawapay')
         || response.payment_methods?.[0];
       if (preferredMethod) setProvider(preferredMethod.id);
+    } catch (err) {
+      setError(err.message || defaultError);
+    } finally {
+      setLoading(false);
     }
-    catch (err) { setError(err.message || defaultError); }
-    finally { setLoading(false); }
   }, [defaultError, org?.country]);
+
   useEffect(() => {
     loadAddons();
     const refreshAfterPayment = () => loadAddons();
@@ -1301,21 +1479,70 @@ export function OrgAddons() {
     return () => window.removeEventListener('oak:client_payment_updated', refreshAfterPayment);
   }, [loadAddons]);
 
-  const buy = async (addon) => {
-    const amount = formatMoney(addon.price, addon.currency, addon.symbol, addon.decimals, isFr ? 'fr' : 'en');
+  const stepAddon = (feature, delta) => {
+    setPacksByFeature((prev) => {
+      const nextVal = Math.max(0, Math.min(50, Number(prev[feature] || 0) + delta));
+      return { ...prev, [feature]: nextVal };
+    });
+  };
+
+  const selectedItems = catalog
+    .map((item) => ({ item, packs: Number(packsByFeature[item.feature] || 0) }))
+    .filter((entry) => entry.packs > 0);
+
+  const durationFactor = validityDays / 30;
+  const displayCurrency = catalog[0]?.currency || org?.currency || 'USD';
+  const displaySymbol = catalog[0]?.symbol || (displayCurrency === 'XOF' ? 'FCFA' : '$');
+  const displayDecimals = catalog[0]?.decimals ?? (displayCurrency === 'XOF' ? 0 : 2);
+  const rawTotal = selectedItems.reduce(
+    (sum, { item, packs }) => sum + Number(item.price || 0) * packs * durationFactor,
+    0
+  );
+  const totalAmount = displayDecimals === 0 ? Math.round(rawTotal / 100) * 100 || Math.round(rawTotal) : Math.round(rawTotal * 100) / 100;
+
+  const baseForFeature = (feature) => {
+    if (feature === 'extraRequests') return org?.max_requests ?? 0;
+    if (feature === 'extraApps') return org?.max_apps ?? 0;
+    if (feature === 'extraMembers') return org?.max_members ?? 0;
+    if (feature === 'extraHistoryDays') return org?.history_days ?? 0;
+    if (feature === 'extraExports') return org?.extra_export_credits ?? 0;
+    return 0;
+  };
+
+  const purchaseBundle = async () => {
+    if (!selectedItems.length) return;
+    const amount = formatMoney(totalAmount, displayCurrency, displaySymbol, displayDecimals, lang);
+    const selectedMethod = paymentMethods.find((m) => m.id === provider);
     const accepted = await confirm({
-      title: isFr ? 'Confirmer l’achat de l’add-on ?' : 'Confirm add-on purchase?',
+      title: isFr ? 'Confirmer votre commande d’add-ons' : 'Confirm add-ons order',
       message: isFr
-        ? `${addon.label_fr} — ${amount}. Vous serez redirigé vers le moyen de paiement sélectionné.`
-        : `${addon.label_en} — ${amount}. You will be redirected to the selected payment method.`,
-      confirmLabel: isFr ? 'Continuer vers le paiement' : 'Continue to payment',
+        ? 'Vérifiez le détail de vos extensions avant la redirection vers le paiement.'
+        : 'Review your add-on items below before continuing to payment.',
+      confirmLabel: isFr ? `Payer ${amount}` : `Pay ${amount}`,
+      receipt: {
+        badge: isFr ? 'Extensions & Add-ons' : 'Workspace Add-ons',
+        discountNote: `${validityDays} ${isFr ? 'jours' : 'days'}`,
+        rows: selectedItems.map(({ item, packs }) => {
+          const linePrice = Number(item.price || 0) * packs * durationFactor;
+          const roundedLine = displayDecimals === 0
+            ? (Math.round(linePrice / 100) * 100 || Math.round(linePrice))
+            : Math.round(linePrice * 100) / 100;
+          return {
+            label: `+${packs * item.unit_quantity} ${isFr ? item.unit_fr : item.unit_en}`,
+            value: formatMoney(roundedLine, displayCurrency, displaySymbol, displayDecimals, lang),
+          };
+        }),
+        paymentMethod: `${isFr ? selectedMethod?.name_fr : selectedMethod?.name_en || provider}${provider === 'pawapay' && phone ? ` · ${phone}` : ''}`,
+        totalLabel: isFr ? 'Total à payer' : 'Total due',
+        totalValue: amount,
+      },
     });
     if (!accepted) return;
-    setBusyFeature(addon.feature); setError(''); setNotice('');
+    setBusy(true); setError(''); setNotice('');
     try {
       const result = await clientApi.purchaseAddon({
-        feature: addon.feature,
-        packs: 1,
+        items: selectedItems.map(({ item, packs }) => ({ feature: item.feature, packs })),
+        validity_days: validityDays,
         provider,
         phone,
         return_url: `${window.location.origin}/app?payment=${provider}`,
@@ -1330,50 +1557,233 @@ export function OrgAddons() {
       }
       if (result.purchased) {
         applyAuthData(result);
-        setNotice(isFr ? 'Add-on activé.' : 'Add-on activated.');
+        setPacksByFeature({});
+        setNotice(isFr ? 'Add-on(s) activé(s).' : 'Add-on(s) activated.');
         await loadAddons();
       } else {
         setError(isFr ? 'Le fournisseur n’a pas retourné de lien de paiement.' : 'The provider did not return a payment link.');
       }
-    } catch (err) { setError(err.message || defaultError); }
-    finally { setBusyFeature(''); }
+    } catch (err) {
+      setError(err.message || defaultError);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <div className="max-w-6xl mx-auto">
-      <PageHeading icon={PackagePlus} title="Add-ons" description={isFr ? 'Augmentez les limites de votre organisation avec les extensions disponibles.' : 'Expand your organization limits with available add-ons.'} />
+    <div className="max-w-6xl mx-auto space-y-5">
+      <PageHeading icon={PackagePlus} title="Add-ons" description={isFr ? 'Ajustez la durée et les ressources allouées à votre organisation en temps réel.' : 'Allocate extra resources, team capacity, and export credits in real time.'} />
       <Notice error={error}>{notice}</Notice>
       {loading ? <Loading label={load} /> : (
         <>
-          <section className={`${cardClass} mb-5`}>
-            <p className="text-xs font-bold text-slate-800 dark:text-slate-100">{isFr ? 'Moyen de paiement' : 'Payment method'}</p>
-            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {paymentMethods.map((method) => (
-                <button key={method.id} type="button" disabled={!canBuy || Boolean(busyFeature)} onClick={() => setProvider(method.id)} className={`rounded-xl border p-3 text-left ${provider === method.id ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40' : 'border-slate-200 dark:border-slate-700'}`}>
-                  <span className="block text-xs font-bold">{isFr ? method.name_fr : method.name_en}</span>
-                  <span className="mt-1 block text-[10px] text-slate-500">{isFr ? method.description_fr : method.description_en}</span>
-                </button>
-              ))}
+          {/* Stepper Configurator matching the clean two-column design */}
+          <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center shadow-sm">
+            <div className="lg:col-span-7 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-600" />
+                  {isFr ? 'Ajuster la durée et les ressources allouées' : 'Adjust duration & allocated resources'}
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  {isFr ? 'Tarification proportionnelle immédiate' : 'Real-time proportional pricing'}
+                </span>
+              </div>
+
+              {/* Duration presets */}
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                  {isFr ? 'Durée de validité' : 'Add-on Duration'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {[14, 30, 60, 90].map((days) => {
+                    const selected = validityDays === days;
+                    return (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() => setValidityDays(days)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                          selected
+                            ? 'bg-indigo-600 border-indigo-600 text-white'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                        }`}
+                      >
+                        {days} {isFr ? 'jours' : 'days'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Catalog steppers */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 text-[11px]">
+                {catalog.map((item) => {
+                  const packs = Number(packsByFeature[item.feature] || 0);
+                  const addedUnits = packs * Number(item.unit_quantity || 1);
+                  const baseVal = baseForFeature(item.feature);
+                  const totalVal = baseVal < 0 ? -1 : baseVal + addedUnits;
+                  return (
+                    <div key={item.id} className={`rounded-xl border p-2.5 transition-colors ${packs > 0 ? 'border-indigo-400 bg-indigo-50/40 dark:bg-indigo-950/30' : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40'}`}>
+                      <p className="font-bold text-slate-700 dark:text-slate-200 truncate" title={isFr ? item.label_fr : item.label_en}>
+                        {isFr ? item.label_fr : item.label_en}
+                      </p>
+                      <p className="text-sm font-black font-mono text-slate-900 dark:text-white mt-0.5">
+                        {totalVal < 0 ? '∞' : totalVal}
+                      </p>
+                      <p className="text-[10px] text-slate-400 truncate">
+                        +{item.unit_quantity} / {formatMoney(item.price, item.currency, item.symbol, item.decimals, lang)}
+                      </p>
+                      <div className="mt-2 flex items-center justify-between gap-1">
+                        <button
+                          type="button"
+                          onClick={() => stepAddon(item.feature, -1)}
+                          disabled={!packs}
+                          className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold disabled:opacity-40"
+                        >
+                          −
+                        </button>
+                        <span className="text-[10px] font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                          +{addedUnits}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => stepAddon(item.feature, 1)}
+                          className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            {provider === 'pawapay' && (
-              <label className="mt-3 block max-w-sm text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                {isFr ? 'Numéro Mobile Money avec indicatif pays' : 'Mobile Money number with country code'}
-                <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+229…" className={`${inputClass} mt-1`} />
-              </label>
-            )}
-            {!canBuy && <p className="mt-2 text-[10px] text-amber-700 dark:text-amber-300">{isFr ? 'Votre rôle ne permet pas l’achat d’add-ons. Demandez à un propriétaire ou administrateur.' : 'Your role cannot purchase add-ons. Ask an owner or administrator.'}</p>}
-          </section>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {(data?.catalog || []).map((item) => <article key={item.id} className={`${cardClass} flex flex-col`}>
-              <h2 className="font-bold text-slate-900 dark:text-white">{isFr ? item.label_fr : item.label_en}</h2>
-              <p className="text-xs text-slate-500 mt-1">{item.unit_quantity} {isFr ? item.unit_fr : item.unit_en}</p>
-              <p className="text-xl font-extrabold text-indigo-600 dark:text-indigo-400 mt-4">{formatMoney(item.price, item.currency, item.symbol, item.decimals, isFr ? 'fr' : 'en')}</p>
-              <button disabled={!canBuy || !paymentMethods.length || busyFeature === item.feature || (provider === 'pawapay' && phone.replace(/\D/g, '').length < 8)} onClick={() => buy(item)} className="mt-4 w-full px-3 py-2.5 rounded-xl bg-indigo-600 disabled:opacity-50 text-white text-xs font-bold">{busyFeature === item.feature ? (isFr ? 'Redirection…' : 'Redirecting…') : (isFr ? 'Acheter cet add-on' : 'Purchase add-on')}</button>
-            </article>)}
+
+            {/* Right Dark Summary Card */}
+            <div className="lg:col-span-5 rounded-2xl bg-slate-900 text-white p-5 space-y-3 border border-slate-800">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="uppercase tracking-wider font-bold text-indigo-300">
+                  {isFr ? 'Récapitulatif Add-ons' : 'Add-ons Summary'}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-extrabold">
+                  {validityDays} {isFr ? 'jours' : 'days'}
+                </span>
+              </div>
+
+              <div className="flex items-baseline gap-2.5 flex-wrap">
+                <span className="text-3xl font-black font-mono text-white">
+                  {formatMoney(totalAmount, displayCurrency, displaySymbol, displayDecimals, lang)}
+                </span>
+              </div>
+
+              {selectedItems.length > 0 ? (
+                <p className="text-[11px] text-slate-300 leading-relaxed">
+                  {selectedItems
+                    .map(({ item, packs }) => `+${packs * item.unit_quantity} ${isFr ? item.unit_fr : item.unit_en}`)
+                    .join(' · ')}
+                </p>
+              ) : (
+                <p className="text-[11px] text-slate-400">
+                  {isFr
+                    ? 'Utilisez + sur les ressources souhaitées (analyses, apps, membres, exports) pour composer votre extension.'
+                    : 'Use + on any resource tile (analyses, apps, members, exports) to build your add-on pack.'}
+                </p>
+              )}
+
+              {selectedItems.length > 0 && paymentMethods.length > 0 && (
+                <div className="pt-2 border-t border-slate-800 space-y-2.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {isFr ? 'Moyen de paiement' : 'Payment method'}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {paymentMethods.map((method) => (
+                      <button
+                        key={method.id}
+                        type="button"
+                        disabled={!canBuy || busy}
+                        onClick={() => setProvider(method.id)}
+                        className={`rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                          provider === method.id
+                            ? 'border-indigo-400 bg-indigo-600/25 text-white'
+                            : 'border-slate-700 bg-slate-800/60 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        <span className="block text-[11px] font-bold truncate">{isFr ? method.name_fr : method.name_en}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {provider === 'pawapay' && (
+                    <input
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder={isFr ? 'Numéro Mobile Money (+229…)' : 'Mobile Money number (+229…)'}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+                    />
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={
+                  !canBuy
+                  || !selectedItems.length
+                  || !paymentMethods.length
+                  || busy
+                  || (provider === 'pawapay' && phone.replace(/\D/g, '').length < 8)
+                }
+                onClick={purchaseBundle}
+                className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-xs font-extrabold flex items-center justify-center gap-2 transition-colors shadow-lg shadow-indigo-600/25"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                <span>
+                  {busy
+                    ? (isFr ? 'Redirection…' : 'Redirecting…')
+                    : selectedItems.length > 0
+                    ? (isFr
+                      ? `Confirmer & payer ${formatMoney(totalAmount, displayCurrency, displaySymbol, displayDecimals, lang)}`
+                      : `Confirm & pay ${formatMoney(totalAmount, displayCurrency, displaySymbol, displayDecimals, lang)}`)
+                    : (isFr ? 'Sélectionnez un add-on' : 'Select an add-on')}
+                </span>
+              </button>
+              {!canBuy && (
+                <p className="text-[10px] text-amber-300">
+                  {isFr ? 'Votre rôle ne permet pas l’achat d’add-ons.' : 'Your role cannot purchase add-ons.'}
+                </p>
+              )}
+            </div>
           </div>
-          <div className={`${cardClass} mt-5`}>
-            <h2 className="font-bold text-sm text-slate-900 dark:text-white mb-3">{isFr ? 'Add-ons actifs' : 'Active add-ons'}</h2>
-            {(data?.active_addons || []).length === 0 ? <p className="text-xs text-slate-500">{isFr ? 'Aucun add-on actif.' : 'No active add-ons.'}</p> : <div className="flex flex-wrap gap-2">{data.active_addons.map((item) => <span key={item.id} className="px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs">{item.label_fr || item.label_en || (isFr ? 'Extension activée' : 'Active add-on')} · {isFr ? 'échéance' : 'expires'} {new Date(item.valid_until).toLocaleDateString(isFr ? 'fr-FR' : 'en-US')}</span>)}</div>}
+
+          {/* Active Add-ons */}
+          <div className={cardClass}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h2 className="font-bold text-sm text-slate-900 dark:text-white">{isFr ? 'Add-ons actifs' : 'Active add-ons'}</h2>
+              {Number(org?.extra_export_credits || 0) > 0 && (
+                <span className="px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
+                  {org.extra_export_credits} {isFr ? 'crédit(s) export restant(s)' : 'export credit(s) left'}
+                </span>
+              )}
+            </div>
+            {(data?.active_addons || []).length === 0 ? (
+              <p className="text-xs text-slate-500">{isFr ? 'Aucun add-on actif.' : 'No active add-ons.'}</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {data.active_addons.map((item) => {
+                  const remaining = Math.max(0, Number(item.quantity || 0) - Number(item.used_quantity || 0));
+                  return (
+                    <span key={item.id} className="px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-medium">
+                      {item.label_fr || item.label_en || (isFr ? 'Extension activée' : 'Active add-on')}
+                      {' · '}
+                      {item.feature === 'extraExports'
+                        ? `${remaining}/${item.quantity} ${isFr ? 'restants' : 'left'}`
+                        : `+${item.quantity}`}
+                      {' · '}
+                      {isFr ? 'échéance' : 'expires'} {new Date(item.valid_until).toLocaleDateString(isFr ? 'fr-FR' : 'en-US')}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </>
       )}

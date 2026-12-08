@@ -48,6 +48,7 @@ from app.services.currency_country import (
     validate_country_code,
 )
 from app.services.currency_market import refresh_market_rates
+from app.services.onetime_pricing import _parse_addon_prices
 from app.services.client_sessions import issue_client_session
 from app.services.email_service import send_email
 from app.services.email_templates import (
@@ -275,11 +276,17 @@ def _serialize_org(db: Session, org: Organization) -> dict[str, Any]:
         "onboarding_completed": org.onboarding_completed,
         "created_via_admin": org.created_via_admin,
         "requests_this_month": org.requests_this_month,
+        "requests_today": org.requests_today,
+        "requests_this_week": org.requests_this_week,
         "max_requests": limits["max_requests"],
+        "max_requests_per_day": limits["max_requests_per_day"],
+        "max_requests_per_week": limits["max_requests_per_week"],
         "max_apps": limits["max_apps"],
         "max_members": limits["max_members"],
         "history_days": limits["history_days"],
         "base_max_requests": org.max_requests,
+        "base_max_requests_per_day": org.max_requests_per_day,
+        "base_max_requests_per_week": org.max_requests_per_week,
         "base_max_apps": org.max_apps,
         "base_max_members": org.max_members,
         "base_history_days": org.history_days,
@@ -324,9 +331,12 @@ class AdminCreateOrgRequest(BaseModel):
         return value
 
     custom_max_requests: int | None = None
+    custom_max_requests_per_day: int | None = None
+    custom_max_requests_per_week: int | None = None
     custom_max_apps: int | None = None
     custom_max_members: int | None = None
     custom_history_days: int | None = None
+    custom_duration_days: int | None = Field(default=None, ge=1, le=1095)
     custom_trial_days: int | None = Field(default=None, ge=0, le=365)
     language: str | None = Field(default=None, max_length=5)
 
@@ -339,6 +349,8 @@ class AdminUpdateOrgRequest(BaseModel):
     is_suspended: bool | None = None
     suspended_reason: str | None = None
     max_requests: int | None = None
+    max_requests_per_day: int | None = None
+    max_requests_per_week: int | None = None
     max_apps: int | None = None
     max_members: int | None = None
     history_days: int | None = None
@@ -412,6 +424,13 @@ def create_organization_manual(
         if body.custom_trial_days is not None
         else int(plan.trial_days or 14)
     )
+    raw_cycle = (body.billing_cycle or "monthly").strip().lower()
+    normalized_cycle = raw_cycle if raw_cycle in ("monthly", "yearly", "one_time") else "monthly"
+    valid_days = (
+        body.custom_duration_days
+        if body.custom_duration_days is not None
+        else (365 if normalized_cycle == "yearly" else (int(plan.one_time_duration_days or 30) if normalized_cycle == "one_time" else 30))
+    )
     org = Organization(
         name=body.org_name.strip(),
         slug=_unique_org_slug(db, _slugify(body.org_name)),
@@ -420,18 +439,28 @@ def create_organization_manual(
         phone=(body.phone or "").strip() or None,
         currency=currency,
         plan_id=plan.id,
-        billing_cycle=body.billing_cycle if body.billing_cycle in ("monthly", "yearly") else "monthly",
+        billing_cycle=normalized_cycle,
         status=st_enum,
         trial_ends_at=(now + timedelta(days=effective_trial_days)) if st_enum == OrgStatus.trial else None,
         sub_valid_until=(
             now + timedelta(days=effective_trial_days)
             if st_enum == OrgStatus.trial
-            else now + timedelta(days=365 if body.billing_cycle == "yearly" else 30)
+            else now + timedelta(days=valid_days)
         ),
         created_via_admin=True,
         onboarding_completed=True,
         onboarding_step=5,
         max_requests=body.custom_max_requests if body.custom_max_requests is not None else plan.max_requests,
+        max_requests_per_day=(
+            body.custom_max_requests_per_day
+            if body.custom_max_requests_per_day is not None
+            else plan.max_requests_per_day
+        ),
+        max_requests_per_week=(
+            body.custom_max_requests_per_week
+            if body.custom_max_requests_per_week is not None
+            else plan.max_requests_per_week
+        ),
         max_apps=body.custom_max_apps if body.custom_max_apps is not None else plan.max_apps,
         max_members=body.custom_max_members if body.custom_max_members is not None else plan.max_members,
         history_days=body.custom_history_days if body.custom_history_days is not None else plan.history_days,
@@ -523,13 +552,17 @@ def update_organization_admin(
         org.plan_id = plan.id
         if body.max_requests is None:
             org.max_requests = plan.max_requests
+        if body.max_requests_per_day is None:
+            org.max_requests_per_day = plan.max_requests_per_day
+        if body.max_requests_per_week is None:
+            org.max_requests_per_week = plan.max_requests_per_week
         if body.max_apps is None:
             org.max_apps = plan.max_apps
         if body.max_members is None:
             org.max_members = plan.max_members
         if body.history_days is None:
             org.history_days = plan.history_days
-    if body.billing_cycle in ("monthly", "yearly"):
+    if body.billing_cycle in ("monthly", "yearly", "one_time"):
         org.billing_cycle = body.billing_cycle
     if body.status is not None:
         try:
@@ -546,6 +579,10 @@ def update_organization_admin(
         org.suspended_reason = body.suspended_reason.strip() or None
     if body.max_requests is not None:
         org.max_requests = body.max_requests
+    if body.max_requests_per_day is not None:
+        org.max_requests_per_day = body.max_requests_per_day
+    if body.max_requests_per_week is not None:
+        org.max_requests_per_week = body.max_requests_per_week
     if body.max_apps is not None:
         org.max_apps = body.max_apps
     if body.max_members is not None:
@@ -570,8 +607,13 @@ def reset_org_quota(
     org = db.get(Organization, org_id)
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organisation introuvable.")
+    now = datetime.now(timezone.utc)
     org.requests_this_month = 0
-    org.billing_month = datetime.now(timezone.utc).strftime("%Y-%m")
+    org.requests_today = 0
+    org.requests_this_week = 0
+    org.billing_month = now.strftime("%Y-%m")
+    org.quota_day = now.strftime("%Y-%m-%d")
+    org.quota_week = now.strftime("%G-W%V")
     db.commit()
     db.refresh(org)
     return _serialize_org(db, org)
@@ -736,10 +778,16 @@ def _serialize_plan_admin(p: Plan) -> dict[str, Any]:
         "monthly_price_usd": p.monthly_price_usd,
         "yearly_price_usd": p.yearly_price_usd,
         "max_requests": p.max_requests,
+        "max_requests_per_day": p.max_requests_per_day,
+        "max_requests_per_week": p.max_requests_per_week,
         "max_apps": p.max_apps,
         "max_members": p.max_members,
         "history_days": p.history_days,
         "trial_days": p.trial_days,
+        "one_time_enabled": bool(p.one_time_enabled),
+        "one_time_discount_percent": float(p.one_time_discount_percent or 0.0),
+        "one_time_duration_days": int(p.one_time_duration_days or 30),
+        "addon_prices": _parse_addon_prices(p),
         "ai_enabled": p.ai_enabled,
         "ai_priority": p.ai_priority,
         "support_level": p.support_level,
@@ -763,14 +811,20 @@ class PlanUpsertRequest(BaseModel):
     monthly_price_usd: float = 0.0
     yearly_price_usd: float = 0.0
     max_requests: int = 500
+    max_requests_per_day: int = -1
+    max_requests_per_week: int = -1
     max_apps: int = 3
     max_members: int = 5
     history_days: int = 90
     trial_days: int = 14
+    one_time_enabled: bool = True
+    one_time_discount_percent: float = 25.0
+    one_time_duration_days: int = 30
     ai_enabled: bool = True
     ai_priority: bool = False
     support_level: str = "email"
     features: dict[str, Any] | None = None
+    addon_prices: dict[str, float] | None = None
     is_free: bool = False
     is_custom: bool = False
     is_public: bool = True
@@ -813,14 +867,20 @@ def create_plan_admin(
         monthly_price_usd=body.monthly_price_usd,
         yearly_price_usd=body.yearly_price_usd,
         max_requests=body.max_requests,
+        max_requests_per_day=body.max_requests_per_day,
+        max_requests_per_week=body.max_requests_per_week,
         max_apps=body.max_apps,
         max_members=body.max_members,
         history_days=body.history_days,
         trial_days=body.trial_days,
+        one_time_enabled=body.one_time_enabled,
+        one_time_discount_percent=max(0.0, min(90.0, body.one_time_discount_percent)),
+        one_time_duration_days=max(1, body.one_time_duration_days),
         ai_enabled=body.ai_enabled,
         ai_priority=body.ai_priority,
         support_level=body.support_level,
         features_json=json.dumps(body.features or {"fr": [], "en": []}),
+        addon_prices_json=json.dumps(body.addon_prices) if body.addon_prices is not None else json.dumps({}),
         is_free=body.is_free,
         is_custom=body.is_custom,
         is_public=body.is_public,
@@ -848,6 +908,8 @@ def update_plan_admin(
 
     previous_limits = {
         "max_requests": plan.max_requests,
+        "max_requests_per_day": plan.max_requests_per_day,
+        "max_requests_per_week": plan.max_requests_per_week,
         "max_apps": plan.max_apps,
         "max_members": plan.max_members,
         "history_days": plan.history_days,
@@ -863,15 +925,22 @@ def update_plan_admin(
     plan.monthly_price_usd = body.monthly_price_usd
     plan.yearly_price_usd = body.yearly_price_usd
     plan.max_requests = body.max_requests
+    plan.max_requests_per_day = body.max_requests_per_day
+    plan.max_requests_per_week = body.max_requests_per_week
     plan.max_apps = body.max_apps
     plan.max_members = body.max_members
     plan.history_days = body.history_days
     plan.trial_days = body.trial_days
+    plan.one_time_enabled = body.one_time_enabled
+    plan.one_time_discount_percent = max(0.0, min(90.0, body.one_time_discount_percent))
+    plan.one_time_duration_days = max(1, body.one_time_duration_days)
     plan.ai_enabled = body.ai_enabled
     plan.ai_priority = body.ai_priority
     plan.support_level = body.support_level
     if body.features is not None:
         plan.features_json = json.dumps(body.features)
+    if body.addon_prices is not None:
+        plan.addon_prices_json = json.dumps(body.addon_prices)
     plan.is_free = body.is_free
     plan.is_custom = body.is_custom
     plan.is_public = body.is_public
@@ -1557,6 +1626,11 @@ _SETTINGS_SCHEMA: list[tuple[str, str, bool]] = [
     ("payment", "pawapay_webhook_secret", True),
     ("payment", "sandbox_checkout_enabled", False),
     ("payment", "fx_buffer_percent", False),
+    ("one_time", "enabled", False),
+    ("one_time", "default_discount_percent", False),
+    ("one_time", "duration_presets", False),
+    ("one_time", "badge_text_fr", False),
+    ("one_time", "badge_text_en", False),
     ("ai", "provider", False),
     ("ai", "groq_api_key", True),
     ("otp", "expire_minutes", False),

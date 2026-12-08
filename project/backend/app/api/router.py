@@ -13,6 +13,7 @@ from app.api.routes import (
     payment_webhooks,
     public,
     notifications,
+    studio,
 )
 
 api_router = APIRouter()
@@ -30,6 +31,8 @@ api_router.include_router(public.router)
 api_router.include_router(client_auth.router)
 api_router.include_router(client_onboarding.router)
 api_router.include_router(client_portal.router)
+api_router.include_router(studio.router)
+api_router.include_router(studio.export_router)
 api_router.include_router(notifications.client_router)
 
 # Provider callbacks are authenticated by provider credentials/signatures,
